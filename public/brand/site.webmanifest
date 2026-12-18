@@ -1,0 +1,32 @@
+{
+  "name": "InDocument — 進貨付款管理平台",
+  "short_name": "InDocument",
+  "description": "進貨單據、應付帳款與台灣電子發票辨識管理平台",
+  "start_url": "/payables",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f2f5f8",
+  "theme_color": "#152f48",
+  "lang": "zh-TW",
+  "icons": [
+    {
+      "src": "/brand/android-chrome-192.png?v=2",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/brand/android-chrome-512.png?v=2",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/brand/maskable-512.png?v=2",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

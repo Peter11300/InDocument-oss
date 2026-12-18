@@ -1,0 +1,136 @@
+# Standalone production Docker Compose stack for InDocument.
+# Copy .env.example to .env, fill in the Production section, then run:
+#   docker compose up -d --build
+#   docker compose exec app npx prisma migrate deploy
+#
+# For a zero-config 2-minute local demo (no Google OAuth / no domain / no MinIO required):
+#   docker compose -f docker-compose.quickstart.yml up --build
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:-:80}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+    mem_limit: 256m
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      DATABASE_URL: postgresql://erp:${DB_PASSWORD}@postgres:5432/erp?connection_limit=15&pool_timeout=20
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_APP_USER:-${MINIO_ROOT_USER}}
+      MINIO_SECRET_KEY: ${MINIO_APP_PASSWORD:-${MINIO_ROOT_PASSWORD}}
+      MINIO_BUCKET: ${MINIO_BUCKET:-receipts}
+      AUTH_SECRET: ${AUTH_SECRET}
+      AUTH_URL: ${PUBLIC_URL}
+      AUTH_TRUST_HOST: "true"
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      DEMO_AUTH_ENABLED: ${DEMO_AUTH_ENABLED:-false}
+      DEMO_USER_EMAIL: ${DEMO_USER_EMAIL:-demo@example.com}
+      DEMO_USER_NAME: ${DEMO_USER_NAME:-示範管理員}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      # AI receipt OCR & optional Google Drive sync (7-layer Free-Tier budget guard)
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      CRON_SECRET: ${CRON_SECRET:-}
+      EXTRACTOR_MODEL: ${EXTRACTOR_MODEL:-gemini-2.5-flash}
+      GEMINI_BUDGET_ENABLED: ${GEMINI_BUDGET_ENABLED:-true}
+      OCR_DAILY_LIMIT_PER_USER: ${OCR_DAILY_LIMIT_PER_USER:-20}
+      GEMINI_GLOBAL_DAILY_LIMIT: ${GEMINI_GLOBAL_DAILY_LIMIT:-200}
+      GEMINI_GLOBAL_MONTHLY_LIMIT: ${GEMINI_GLOBAL_MONTHLY_LIMIT:-3000}
+      GEMINI_GLOBAL_RPM_LIMIT: ${GEMINI_GLOBAL_RPM_LIMIT:-8}
+      DRIVE_SYNC_ENABLED: ${DRIVE_SYNC_ENABLED:-false}
+      DRIVE_SYNC_INTERVAL_MIN: ${DRIVE_SYNC_INTERVAL_MIN:-5}
+      DRIVE_SYNC_OVERLAP_SEC: ${DRIVE_SYNC_OVERLAP_SEC:-30}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    mem_limit: 2g
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Optional Drive auto-sync cron sidecar (no-op when DRIVE_SYNC_ENABLED=false)
+  cron:
+    image: alpine:3.20
+    restart: unless-stopped
+    depends_on:
+      - app
+    mem_limit: 64m
+    environment:
+      CRON_SECRET: ${CRON_SECRET:-}
+      DRIVE_SYNC_INTERVAL_MIN: ${DRIVE_SYNC_INTERVAL_MIN:-5}
+    command: >
+      sh -c "
+        echo '*/'$$DRIVE_SYNC_INTERVAL_MIN' * * * * wget -qO- --header=\"X-Cron-Secret: '$$CRON_SECRET'\" --post-data=\"\" http://app:3000/api/cron/drive-sync || true' > /etc/crontabs/root &&
+        crond -f -l 8
+      "
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: erp
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: erp
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U erp -d erp"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    mem_limit: 2g
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    volumes:
+      - ./data/minio:/data
+    mem_limit: 1g
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 64" width="280" height="64">
+  <g transform="translate(4 8) scale(.75)"><rect width="64" height="64" rx="13" fill="#105aa4"/>
+  <path fill="#74d6ff" d="M10 14h9v9h-9zm0 13h9v23h-9z"/>
+  <path fill="#ffffff" fill-rule="evenodd" d="M24 14h12a18 18 0 0 1 0 36H24zM28 33l8 8 14-16-4-3-10 11-4-4z"/></g>
+  <text x="65" y="43" font-family="Segoe UI, Arial, Microsoft JhengHei, sans-serif" font-size="34" font-weight="700" letter-spacing="-1" fill="#ffffff">InDocument</text>
+</svg>

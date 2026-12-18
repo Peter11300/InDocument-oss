@@ -1,0 +1,33 @@
+# Standalone Caddyfile for InDocument self-hosting.
+#
+# Two TLS modes:
+#   1. Direct HTTPS (default): point your domain's A record to this server and set
+#      PUBLIC_HOST=your-domain.example in .env. Caddy obtains Let's Encrypt certs automatically.
+#   2. Behind Cloudflare Proxy (Full SSL mode): uncomment `local_certs` below and add
+#      `tls internal` inside the site block so Cloudflare connects over HTTPS with Caddy's internal CA.
+
+{
+	# Uncomment if using Cloudflare Full SSL with Caddy internal certs:
+	# local_certs
+	servers {
+		protocols h1 h2
+	}
+}
+
+(common) {
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+	}
+	request_body {
+		max_size 20MB
+	}
+	encode zstd gzip
+	reverse_proxy app:3000
+}
+
+{$PUBLIC_HOST::80} {
+	import common
+}

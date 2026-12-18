@@ -1,0 +1,172 @@
+/**
+ * E2E globalSetup — 一個 setup 包辦：
+ *  1. 啟 Postgres testcontainer
+ *  2. migrate + seed user
+ *  3. 直接 spawn next dev（帶 testcontainer 動態 port 的 env）
+ *  4. 簽 session JWT 寫 storageState
+ *
+ * 不用 Playwright 的 webServer 欄位（避開 webServer 與 globalSetup 並行造成的 deadlock）。
+ */
+import { execSync, spawn, type ChildProcess } from 'child_process';
+import { mkdirSync, writeFileSync } from 'fs';
+import { dirname } from 'path';
+import {
+  PostgreSqlContainer,
+  type StartedPostgreSqlContainer,
+} from '@testcontainers/postgresql';
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __e2eContainer: StartedPostgreSqlContainer | undefined;
+  // eslint-disable-next-line no-var
+  var __e2eDevServer: ChildProcess | undefined;
+}
+
+export const E2E_USER = {
+  id: 'e2e_user',
+  email: 'e2e@test.local',
+  name: 'E2E 測試用戶',
+};
+
+const STORAGE_STATE_PATH = 'tests/e2e/.auth/user.json';
+const COOKIE_NAME = 'authjs.session-token';
+const AUTH_SECRET = 'e2e-test-secret-min-16-chars-long-2026';
+// E2E_PORT: Windows (Hyper-V) may reserve 3010; CI keeps the default.
+const PORT = Number(process.env.E2E_PORT ?? 3010);
+const BASE_URL = `http://localhost:${PORT}`;
+
+async function waitForUrl(url: string, timeoutMs: number) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const r = await fetch(url);
+      if (r.ok) return;
+    } catch {
+      // not yet
+    }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  throw new Error(`[e2e] ${url} 在 ${timeoutMs / 1000} 秒內沒回應`);
+}
+
+async function killPortIfHeld(port: number) {
+  const { execSync: exec } = await import('child_process');
+  const isWin = process.platform === 'win32';
+  const findCmd = isWin
+    ? `netstat -ano | findstr :${port} | findstr LISTENING`
+    : `lsof -tiTCP:${port} -sTCP:LISTEN || true`;
+  let pids: string[] = [];
+  try {
+    const out = exec(findCmd, { encoding: 'utf-8', shell: isWin ? undefined : '/bin/sh' }).trim();
+    if (!out) return;
+    if (isWin) {
+      pids = out
+        .split('\n')
+        .map((l) => l.match(/\s+(\d+)\s*$/)?.[1])
+        .filter((p): p is string => !!p);
+    } else {
+      pids = out.split('\n').filter(Boolean);
+    }
+  } catch {
+    return; // 沒人佔用 / 工具不存在
+  }
+  const uniq = [...new Set(pids)];
+  for (const pid of uniq) {
+    console.log(`[e2e] 殺掉 stale port ${port} PID ${pid}`);
+    try {
+      exec(isWin ? `taskkill /PID ${pid} /F` : `kill -9 ${pid}`, { encoding: 'utf-8' });
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export default async function globalSetup() {
+  console.log('[e2e] 啟 Postgres testcontainer...');
+  const container = await new PostgreSqlContainer('postgres:16-alpine')
+    .withDatabase('erp_e2e')
+    .withUsername('erp')
+    .withPassword('erp_e2e_password')
+    .start();
+  globalThis.__e2eContainer = container;
+
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    DATABASE_URL: container.getConnectionUri(),
+    AUTH_SECRET,
+    AUTH_URL: BASE_URL,
+    GOOGLE_CLIENT_ID: 'e2e-google-client-id',
+    GOOGLE_CLIENT_SECRET: 'e2e-google-client-secret',
+    MINIO_ENDPOINT: 'http://localhost:9000',
+    MINIO_ACCESS_KEY: 'minioadmin',
+    MINIO_SECRET_KEY: 'minioadmin12345',
+    MINIO_BUCKET: 'receipts',
+    E2E_TEST_AUTH: '1',
+    E2E_TEST_AUTH_TOKEN: 'e2e-fallback-token',
+    NODE_ENV: 'development' as const,
+  };
+
+  console.log('[e2e] migrate deploy...');
+  execSync('npx prisma migrate deploy', { env, stdio: 'inherit' });
+
+  console.log('[e2e] seed user...');
+  const { PrismaClient } = await import('@prisma/client');
+  const prisma = new PrismaClient({ datasources: { db: { url: env.DATABASE_URL } } });
+  await prisma.user.upsert({
+    where: { email: E2E_USER.email },
+    update: {},
+    create: E2E_USER,
+  });
+  await prisma.$disconnect();
+
+  await killPortIfHeld(PORT);
+
+  console.log('[e2e] 啟 next dev（port', PORT, '）...');
+  const verbose = process.env.E2E_DEV_VERBOSE === '1';
+  const dev = spawn('npx', ['next', 'dev', '-p', String(PORT)], {
+    env,
+    stdio: verbose ? 'inherit' : ['ignore', 'pipe', 'pipe'],
+    shell: true,
+  });
+  globalThis.__e2eDevServer = dev;
+  if (!verbose) {
+    dev.stderr?.on('data', (d: Buffer) => process.stderr.write(`[dev] ${d}`));
+  }
+
+  console.log('[e2e] 等 dev server 就緒...');
+  await waitForUrl(`${BASE_URL}/api/health`, 180_000);
+  console.log('[e2e] dev server up');
+
+  console.log('[e2e] 簽 session JWT 並寫 storageState...');
+  const { encode } = await import('next-auth/jwt');
+  const token = await encode({
+    token: {
+      sub: E2E_USER.id,
+      name: E2E_USER.name,
+      email: E2E_USER.email,
+    },
+    secret: AUTH_SECRET,
+    salt: COOKIE_NAME,
+    maxAge: 60 * 60 * 24,
+  });
+
+  const storage = {
+    cookies: [
+      {
+        name: COOKIE_NAME,
+        value: token,
+        domain: 'localhost',
+        path: '/',
+        expires: Math.floor(Date.now() / 1000) + 60 * 60 * 24,
+        httpOnly: true,
+        secure: false,
+        sameSite: 'Lax' as const,
+      },
+    ],
+    origins: [],
+  };
+
+  mkdirSync(dirname(STORAGE_STATE_PATH), { recursive: true });
+  writeFileSync(STORAGE_STATE_PATH, JSON.stringify(storage, null, 2));
+  console.log('[e2e] storage state ready →', STORAGE_STATE_PATH);
+}

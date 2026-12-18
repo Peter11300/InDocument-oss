@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630">
+  <rect width="1200" height="630" fill="#152f48"/>
+  <g transform="translate(110 196) scale(3.6)"><rect width="64" height="64" rx="13" fill="#105aa4"/>
+  <path fill="#74d6ff" d="M10 14h9v9h-9zm0 13h9v23h-9z"/>
+  <path fill="#ffffff" fill-rule="evenodd" d="M24 14h12a18 18 0 0 1 0 36H24zM28 33l8 8 14-16-4-3-10 11-4-4z"/></g>
+  <g font-family="Segoe UI, Arial, Microsoft JhengHei, sans-serif" fill="white">
+    <text x="404" y="306" font-size="106" font-weight="700" letter-spacing="-3">InDocument</text>
+    <text x="410" y="394" font-size="46" font-weight="600" fill="#d5eaff">進貨單據與應付帳款管理</text>
+  </g>
+</svg>

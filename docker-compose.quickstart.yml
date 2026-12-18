@@ -1,0 +1,46 @@
+# Zero-config local quickstart for evaluating InDocument in ~2 minutes.
+# No Google OAuth, no domain, no MinIO required — just Postgres + App with Demo Login enabled.
+#
+# Run:
+#   docker compose -f docker-compose.quickstart.yml up --build
+# Open:
+#   http://localhost:3010  → click "免帳號進入示範模式"
+#
+# ⚠️ For local evaluation ONLY. Never expose DEMO_AUTH_ENABLED=true to the public internet.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: erp
+      POSTGRES_PASSWORD: erp_quickstart_password
+      POSTGRES_DB: erp
+    volumes:
+      - quickstart_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U erp -d erp"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "3010:3000"
+    environment:
+      DATABASE_URL: postgresql://erp:erp_quickstart_password@postgres:5432/erp
+      AUTH_SECRET: quickstart-local-only-secret-do-not-use-in-prod
+      AUTH_URL: http://localhost:3010
+      AUTH_TRUST_HOST: "true"
+      DEMO_AUTH_ENABLED: "true"
+      DEMO_USER_EMAIL: demo@example.com
+      DEMO_USER_NAME: 示範管理員
+      DRIVE_SYNC_ENABLED: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  quickstart_pg:

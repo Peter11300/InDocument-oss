@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_call:
+
+# 同 branch 重複 push 會 cancel 前一個跑
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: 測試金字塔（unit + integration + e2e）
+    # 釘 24.04：ubuntu-latest 已換成 26.04，Playwright 1.59.1 的 install --with-deps 不支援
+    # （2026-12-06 run 47601025167）。升到支援 26.04 的 Playwright 後可改回 ubuntu-latest。
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+
+    env:
+      # CI 預設 env（integration / e2e 各自用 testcontainer 動態 port，不依賴這些）
+      AUTH_SECRET: ci-test-secret-min-16-chars-not-for-prod
+      AUTH_URL: http://localhost:3010
+      GOOGLE_CLIENT_ID: ci-dummy-client-id
+      GOOGLE_CLIENT_SECRET: ci-dummy-client-secret
+      MINIO_ENDPOINT: http://localhost:9000
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin12345
+      MINIO_BUCKET: receipts
+      # prisma generate 不需要連線；隨便填一個
+      DATABASE_URL: postgresql://erp:erp_password@localhost:5432/erp
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: 安裝套件
+        run: npm install --no-audit --no-fund
+
+      - name: Prisma generate
+        run: npx prisma generate
+
+      - name: TypeScript 型別檢查（含 tw-einvoice-vision 套件）
+        run: |
+          npm run typecheck
+          npx tsc -p packages/tw-einvoice-vision/tsconfig.json --noEmit
+
+      - name: Unit tests + coverage（門檻 80%）
+        run: npm run test:coverage
+
+      - name: 上傳 coverage 報告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage/
+          retention-days: 14
+
+      - name: Integration tests（testcontainer Postgres）
+        run: npm run test:integration
+
+      - name: 安裝 Playwright Chromium + 系統相依套件
+        run: npx playwright install chromium --with-deps
+
+      - name: E2E tests（Playwright + testcontainer）
+        run: npm run test:e2e
+
+      - name: 上傳 Playwright 報告（失敗時）
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            tests/e2e/.report/
+            tests/e2e/.results/
+          retention-days: 14
+
+      - name: 金額計算 cross-check
+        run: npx tsx scripts/calc-cross-check.ts
+
+  build:
+    name: production build 驗證
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      AUTH_SECRET: ci-build-secret-min-16-chars
+      AUTH_URL: http://localhost:3010
+      GOOGLE_CLIENT_ID: ci-dummy
+      GOOGLE_CLIENT_SECRET: ci-dummy
+      MINIO_ENDPOINT: http://localhost:9000
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin12345
+      MINIO_BUCKET: receipts
+      DATABASE_URL: postgresql://erp:erp_password@localhost:5432/erp
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - run: npm install --no-audit --no-fund
+      - run: npx prisma generate
+      - run: npm run build

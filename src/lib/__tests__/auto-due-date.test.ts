@@ -1,0 +1,139 @@
+import { describe, it, expect } from 'vitest';
+import {
+  computeAutoDueDate,
+  isoDate,
+  fromIsoDate,
+} from '../po/auto-due-date';
+
+describe('isoDate / fromIsoDate', () => {
+  it('isoDate 取 YYYY-MM-DD', () => {
+    expect(isoDate(new Date('2026-05-05T12:00:00Z'))).toBe('2026-05-05');
+  });
+
+  it('fromIsoDate 用 UTC 中午（避免 ±時區推前/推後一天）', () => {
+    const d = fromIsoDate('2026-05-05');
+    expect(d.toISOString()).toBe('2026-05-05T12:00:00.000Z');
+  });
+
+  it('round-trip：fromIsoDate → isoDate 不變', () => {
+    expect(isoDate(fromIsoDate('2026-12-31'))).toBe('2026-12-31');
+    expect(isoDate(fromIsoDate('2024-02-29'))).toBe('2024-02-29');
+  });
+});
+
+describe('computeAutoDueDate', () => {
+  const od = (s: string) => fromIsoDate(s);
+
+  describe('CASH', () => {
+    it('當天 = orderDate', () => {
+      const r = computeAutoDueDate({
+        orderDate: od('2026-05-05'),
+        paymentTermType: 'CASH',
+        paymentTermDays: 0,
+      });
+      expect(isoDate(r!)).toBe('2026-05-05');
+    });
+    it('paymentTermDays 被忽略', () => {
+      const r = computeAutoDueDate({
+        orderDate: od('2026-05-05'),
+        paymentTermType: 'CASH',
+        paymentTermDays: 30,
+      });
+      expect(isoDate(r!)).toBe('2026-05-05');
+    });
+  });
+
+  describe('NET_DAYS', () => {
+    it('orderDate + N 天', () => {
+      const r = computeAutoDueDate({
+        orderDate: od('2026-04-15'),
+        paymentTermType: 'NET_DAYS',
+        paymentTermDays: 30,
+      });
+      expect(isoDate(r!)).toBe('2026-05-15');
+    });
+    it('跨月跨年', () => {
+      const r = computeAutoDueDate({
+        orderDate: od('2026-12-15'),
+        paymentTermType: 'NET_DAYS',
+        paymentTermDays: 30,
+      });
+      expect(isoDate(r!)).toBe('2027-01-14');
+    });
+    it('0 天 = 當天', () => {
+      const r = computeAutoDueDate({
+        orderDate: od('2026-05-05'),
+        paymentTermType: 'NET_DAYS',
+        paymentTermDays: 0,
+      });
+      expect(isoDate(r!)).toBe('2026-05-05');
+    });
+  });
+
+  describe('EOM_NET_DAYS', () => {
+    it('當月最後一天 + N 天', () => {
+      const r = computeAutoDueDate({
+        orderDate: od('2026-05-05'),
+        paymentTermType: 'EOM_NET_DAYS',
+        paymentTermDays: 30,
+      });
+      // 5 月底 = 5/31，+ 30 = 6/30
+      expect(isoDate(r!)).toBe('2026-06-30');
+    });
+    it('2 月平年（28 天）', () => {
+      const r = computeAutoDueDate({
+        orderDate: od('2025-02-10'),
+        paymentTermType: 'EOM_NET_DAYS',
+        paymentTermDays: 30,
+      });
+      // 2025 平年 2/28 + 30 = 3/30
+      expect(isoDate(r!)).toBe('2025-03-30');
+    });
+    it('2 月閏年（29 天）', () => {
+      const r = computeAutoDueDate({
+        orderDate: od('2024-02-10'),
+        paymentTermType: 'EOM_NET_DAYS',
+        paymentTermDays: 30,
+      });
+      expect(isoDate(r!)).toBe('2024-03-30');
+    });
+    it('12 月跨年', () => {
+      const r = computeAutoDueDate({
+        orderDate: od('2026-12-05'),
+        paymentTermType: 'EOM_NET_DAYS',
+        paymentTermDays: 30,
+      });
+      expect(isoDate(r!)).toBe('2027-01-30');
+    });
+    it('0 天 = 當月最後一天', () => {
+      const r = computeAutoDueDate({
+        orderDate: od('2026-05-15'),
+        paymentTermType: 'EOM_NET_DAYS',
+        paymentTermDays: 0,
+      });
+      expect(isoDate(r!)).toBe('2026-05-31');
+    });
+  });
+
+  describe('CUSTOM', () => {
+    it('回 null（讓使用者手填）', () => {
+      const r = computeAutoDueDate({
+        orderDate: od('2026-05-05'),
+        paymentTermType: 'CUSTOM',
+        paymentTermDays: 0,
+      });
+      expect(r).toBeNull();
+    });
+  });
+
+  describe('未知 type', () => {
+    it('fallback：回 orderDate', () => {
+      const r = computeAutoDueDate({
+        orderDate: od('2026-05-05'),
+        paymentTermType: 'UNKNOWN_TYPE' as any,
+        paymentTermDays: 0,
+      });
+      expect(isoDate(r!)).toBe('2026-05-05');
+    });
+  });
+});

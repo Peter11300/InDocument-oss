@@ -1,0 +1,444 @@
+// InDocument — 餐飲業進貨付款管理系統
+// 多專家審議後的 schema，含 Auth.js v5 + 業務 model + AuditLog + Phase 2 hook
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// Auth.js v5 表（PrismaAdapter 規格）
+// ============================================================
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String    @unique
+  emailVerified DateTime?
+  image         String?
+
+  // 老闆店家資訊
+  shopName String?
+  taxId    String?
+
+  // Phase 2 hook：LINE 提醒
+  lineUserId        String? @unique
+  notificationPrefs Json?
+
+  // Google Drive 自動 OCR 同步（v4 plan）
+  driveFolderId    String?
+  driveFolderName  String?
+  driveSyncEnabled Boolean   @default(false)
+  driveAuthInvalid Boolean   @default(false)
+  driveLastSyncAt  DateTime?
+  ocrConsentAt     DateTime? // 個資法 §8 同意時間
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  accounts       Account[]
+  sessions       Session[]
+  suppliers      Supplier[]
+  purchaseOrders PurchaseOrder[]
+  payments       Payment[]
+  attachments    Attachment[]
+  auditLogs      AuditLog[]
+  driveFiles     DriveFile[]
+  knownMerchants KnownMerchant[]
+
+  @@map("users")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+// ============================================================
+// 業務 model
+// ============================================================
+
+enum PaymentTermType {
+  CASH
+  NET_DAYS
+  EOM_NET_DAYS
+  CUSTOM
+}
+
+enum PurchaseOrderStatus {
+  DRAFT // 使用者主動「儲存草稿」（自己建一半，邊建邊存）
+  PENDING_REVIEW // OCR 自動建立，等使用者 review + 確認轉正式
+  CONFIRMED // 正式進貨單
+  CANCELLED // 作廢
+}
+
+enum PurchaseOrderSource {
+  MANUAL
+  EINVOICE
+  OCR
+  DRIVE_AUTO // 從 Google Drive 自動同步 + OCR 建立的 DRAFT
+}
+
+enum SupplierCategory {
+  PRODUCE // 蔬果
+  SEAFOOD // 海鮮
+  MEAT // 肉品
+  DRY_GOODS // 乾貨
+  BEVERAGE // 飲料
+  PACKAGING // 包材
+  OTHER // 其他
+}
+
+enum AuditAction {
+  PAYMENT_CREATED
+  PAYMENT_DELETED
+  PURCHASE_ORDER_CREATED
+  PURCHASE_ORDER_VOIDED
+  PURCHASE_ORDER_UPDATED
+  SUPPLIER_CREATED
+  SUPPLIER_UPDATED
+  SUPPLIER_DELETED
+  USER_LOGIN
+}
+
+model Supplier {
+  id     String @id @default(cuid())
+  userId String
+
+  name            String
+  contactName     String?
+  phone           String?
+  taxId           String?
+  paymentTermType PaymentTermType @default(CASH)
+  paymentTermDays Int             @default(0)
+  notes           String?
+
+  // 聯絡方式擴充（v1.4）
+  address String?
+  email   String?
+  mobile  String? // 行動電話（與 phone 座機區分）
+  lineId  String?
+
+  // 商品類別（給看板 filter / 統計報表用）
+  category SupplierCategory?
+
+  // 銀行匯款資訊（統匯付款用；明文存放，DB 在自架 VPS、僅 user 自己可見）
+  bankName          String? // 例：玉山銀行(808)
+  bankAccountNumber String? // 例：1234567890123
+  bankAccountName   String? // 戶名（可能與 supplier 名不同，例如負責人個人戶頭）
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user           User            @relation(fields: [userId], references: [id], onDelete: Restrict)
+  purchaseOrders PurchaseOrder[]
+  knownMerchants KnownMerchant[]
+
+  @@unique([userId, name])
+  // 統編 partial unique：PG 預設允許多個 NULL（NULL != NULL），所以這個 @@unique 對 taxId IS NULL 的 row 不衝突
+  @@unique([userId, taxId])
+  @@index([userId])
+  @@map("suppliers")
+}
+
+model PurchaseOrder {
+  id         String @id @default(cuid())
+  userId     String
+  supplierId String
+
+  orderNumber String?
+  orderDate   DateTime            @db.Date
+  dueDate     DateTime            @db.Date
+  status      PurchaseOrderStatus @default(DRAFT)
+
+  // Phase 2 hook：來源追蹤
+  sourceType PurchaseOrderSource @default(MANUAL)
+  externalId String?
+
+  // 金額（Decimal(14,2)）
+  subtotal   Decimal @db.Decimal(14, 2)
+  taxAmount  Decimal @default(0) @db.Decimal(14, 2)
+  total      Decimal @db.Decimal(14, 2)
+  // 已付金額：transaction 同步維護，避免列表 N+1
+  paidAmount Decimal @default(0) @db.Decimal(14, 2)
+
+  // 稅率與計價方式（編輯時需要保留原始設定）
+  taxRate     Decimal @default("0.05") @db.Decimal(5, 4)
+  taxIncluded Boolean @default(false)
+
+  // 付款條件快照：建單時依廠商預設帶入，可單筆覆寫（這次月結 / 這次現金）。
+  // null 代表沿用廠商主檔；UI 顯示時請以「沿用廠商預設」為依據。
+  paymentTermType PaymentTermType?
+  paymentTermDays Int?
+
+  // 作廢
+  voidedAt     DateTime?
+  voidedReason String?
+  replacedBy   String?
+
+  // Drive 自動同步 OCR（v4 plan）
+  driveFileId   String?   @unique // 對應 DriveFile.id (= Google fileId)；dedup 防同檔重複建單
+  ocrConfidence Json? // 欄位級 confidence + validation warnings
+  ocrRawText    String?   @db.Text // Drive OCR 原始文字，給 review 頁「原始文字」分頁用
+  discardedAt   DateTime? // soft delete；30 天後 cron hard delete
+
+  // 電子發票辨識（Phase 2A，v1.3 plan）
+  invoiceNumber     String? // 例 AB12345678（已移除 dash）；同 user 不可重複，第二次同號 = duplicate
+  invoiceDate       DateTime? @db.Date // 從 QR 或紙面 OCR 推得的開立日期（民國年→西元已轉換）
+  invoiceRandomCode String? // 4 碼，法定查驗用
+  extractionMethod  String? // 'einvoice-vision' (Gemini Vision) | 'ocr-text' (Drive 內建 OCR + Gemini 結構化) | null = manual
+  confidenceLevel   String? // 'high' | 'medium' | 'low'（Gemini 回的 + server validator 結果合議）
+
+  notes String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user        User           @relation(fields: [userId], references: [id], onDelete: Restrict)
+  supplier    Supplier       @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  items       PurchaseItem[]
+  payments    Payment[]
+  attachments Attachment[]
+
+  @@unique([userId, externalId])
+  // 同 user 進貨單號不可重複（PG 預設允許多個 NULL）
+  @@unique([userId, orderNumber])
+  // 電子發票號碼同 user 不可重複（PG 預設允許多個 NULL，所以手動 / 非電子發票 row 不衝突）
+  @@unique([userId, invoiceNumber])
+  @@index([userId, dueDate])
+  @@index([userId, dueDate, status])
+  @@index([userId, supplierId])
+  @@index([userId, orderDate])
+  @@index([userId, status, sourceType, discardedAt]) // /inbox/drafts 列表查詢
+  @@index([userId, status, confidenceLevel]) // 「成批確認高信任」按鈕查詢
+  @@index([supplierId])
+  @@map("purchase_orders")
+}
+
+model PurchaseItem {
+  id              String @id @default(cuid())
+  purchaseOrderId String
+
+  // 快照欄位（合規需要）
+  itemCode  String? // 品號（自填，方便日後對應商品主檔）
+  itemName  String // 品名 / 規格
+  unit      String
+  quantity  Decimal @db.Decimal(14, 3)
+  unitPrice Decimal @db.Decimal(14, 2)
+  amount    Decimal @db.Decimal(14, 2)
+
+  // Phase 2 hook：商品主檔（nullable FK）
+  productId String?
+
+  notes String?
+
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+
+  @@index([purchaseOrderId])
+  @@index([productId])
+  @@index([itemCode])
+  @@map("purchase_items")
+}
+
+model Payment {
+  id              String @id @default(cuid())
+  userId          String
+  purchaseOrderId String
+
+  // Idempotency：跨租戶 unique 才安全
+  clientRequestId String
+
+  amount        Decimal  @db.Decimal(14, 2)
+  paidAt        DateTime @db.Date
+  paymentMethod String?
+  notes         String?
+
+  createdAt DateTime @default(now())
+
+  user          User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, clientRequestId])
+  @@index([purchaseOrderId, paidAt])
+  @@index([userId])
+  @@map("payments")
+}
+
+model Attachment {
+  id              String @id @default(cuid())
+  userId          String
+  purchaseOrderId String
+
+  fileName     String
+  mimeType     String
+  fileSize     Int
+  fileHash     String // SHA-256
+  storageKey   String  @unique // MinIO object key
+  thumbnailKey String?
+
+  isLocked Boolean @default(false)
+
+  // Phase 2 hook：OCR
+  ocrStatus   String?
+  ocrResult   Json?
+  ocrProvider String?
+
+  createdAt DateTime @default(now())
+
+  user          User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+
+  @@index([purchaseOrderId])
+  @@index([userId])
+  @@map("attachments")
+}
+
+// ============================================================
+// AuditLog（T7 採納：僅敏感動作）
+// ============================================================
+// PostgreSQL trigger 強制 immutable，見 prisma/migrations/<init>/migration.sql
+
+model AuditLog {
+  id     String @id @default(cuid())
+  userId String
+
+  action     AuditAction
+  entityType String // "Payment" | "PurchaseOrder"
+  entityId   String
+  diff       Json? // before/after snapshot
+  metadata   Json? // ip, userAgent, requestId
+
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, createdAt])
+  @@index([entityType, entityId])
+  @@map("audit_logs")
+}
+
+// ============================================================
+// Google Drive 同步（v4 plan）
+// ============================================================
+// 每筆 = 一個從 user Drive 「InDocument 收據」資料夾偵測到的圖檔。
+// id 直接用 Google 的 fileId 當 PK，dedup 跨 sync 重跑天然穩定。
+
+model DriveFile {
+  id                String   @id // = Google Drive fileId
+  userId            String
+  fileName          String
+  mimeType          String
+  driveModifiedTime DateTime
+  fileHash          String? // SHA-256，下載後算（同 user 重複圖片二次防線）
+
+  // 處理狀態
+  status            String // 'processed' | 'failed' | 'duplicate' | 'skipped'
+  ocrProvider       String? // 'drive-builtin' | (v2: 'cloud-vision' | 'claude-vision')
+  extractorProvider String? // 'gemini-2-flash' | (v2: 'claude-haiku')
+  errorCode         String?
+  rawResponse       String? @db.Text // 失敗時保留 LLM raw response 便於除錯
+
+  // 連到對應的 Attachment / PO（建立成功才有）
+  attachmentId String?
+
+  processedAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, processedAt])
+  @@index([userId, fileHash])
+  @@map("drive_files")
+}
+
+// ============================================================
+// 已知商家緩存（Phase 2B，v1.3 plan）
+// ============================================================
+// 從電子發票 Vision 辨識累積的「看過的商家」緩存。
+// 用途：(1) 同 taxId 重複出現時直接 lookup 商家名與付款條件，省 prompt token；
+//       (2) 提示新增 Supplier 時 auto-fill；
+//       (3) 統計每家供應商的辨識穩定度供持續優化。
+// 與 Supplier 是 nullable 1-to-1：user 確認後可綁定，未綁定 = 還沒升級為正式供應商。
+
+model KnownMerchant {
+  id     String @id @default(cuid())
+  userId String
+
+  taxId           String // 8 碼，已通過 checksum
+  name            String // 最近一次看到的商家名稱
+  paymentTermType PaymentTermType?
+  paymentTermDays Int?
+
+  seenCount  Int      @default(1)
+  lastSeenAt DateTime @default(now())
+
+  // 綁定到正式 Supplier（user 確認過此商家就是某 Supplier）
+  supplierId String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  supplier Supplier? @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, taxId])
+  @@index([userId, lastSeenAt(sort: Desc)])
+  @@map("known_merchants")
+}
+
+// ============================================================
+// API 預算熔斷計數器（全站日/月 + 單戶日硬上限，防 API Key 被刷爆）
+// ============================================================
+// key 範例：
+//   - gemini:global:day:2026-12-18
+//   - gemini:global:month:2026-12
+//   - gemini:user:day:<userId>:2026-12-18
+// 呼叫外部付費 API 前以原子 SQL 預先扣額（ON CONFLICT DO UPDATE WHERE count < limit），
+// 重啟容器、交易回滾或並發競態都無法繞過。
+
+model ApiBudgetCounter {
+  key       String   @id
+  count     Int      @default(0)
+  tokensIn  Int      @default(0)
+  tokensOut Int      @default(0)
+  updatedAt DateTime @updatedAt
+
+  @@map("api_budget_counters")
+}
