@@ -24,7 +24,7 @@
 
 從供應商建檔、拍照上傳電子發票／收據自動辨識、人工核對入帳，到依結帳條件追蹤逾期與本週應付、單筆／批次過帳沖銷與不可篡改稽核紀錄，全部整合在一個輕量、可透過 Docker Compose 一鍵自架的 Web 系統內。
 
-- **代管與導入服務 / Hosting & Support**: [hardworkman.com](https://hardworkman.com)
+- **代管與導入服務 / Hosting & Support**: [loneworkman.com](https://loneworkman.com)
 - **Standalone OCR Library**: [`packages/tw-einvoice-vision`](packages/tw-einvoice-vision)（MIT License）
 
 ---

@@ -4,7 +4,7 @@
 
 If you discover a security vulnerability in InDocument (such as multi-tenant isolation bypass, auth/session flaws, SQL/prompt injection, or secret exposure), **please do not open a public GitHub issue**.
 
-Instead, please report it privately via GitHub's **Private Vulnerability Reporting** ("Security" tab → "Report a vulnerability"), or email **security@hardworkman.com** (also reachable via [hardworkman.com](https://hardworkman.com)).
+Instead, please report it privately via GitHub's **Private Vulnerability Reporting** ("Security" tab → "Report a vulnerability"), or email **security@loneworkman.com** (also reachable via [loneworkman.com](https://loneworkman.com)).
 
 Please include:
 - A clear description of the vulnerability and potential impact
