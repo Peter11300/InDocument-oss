@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { requiredName } from './common';
 
 export const paymentTermTypeSchema = z.enum(['CASH', 'NET_DAYS', 'EOM_NET_DAYS', 'CUSTOM']);
 
@@ -26,29 +27,29 @@ export const SUPPLIER_CATEGORY_LABEL: Record<SupplierCategory, string> = {
 };
 
 /**
- * 把空字串視同 undefined（前端表單空欄送 ""，DB 應存 null）
- * Prisma create/update 看到 undefined 會跳過該欄位（保留現值）；
- * 看到 null 才寫 NULL。對 create 來說兩者等效。
+ * 選填欄位：空字串 → null（清掉），沒送 → undefined（PATCH 時保留現值）。
+ * 不可把空字串轉成 undefined：Prisma 會跳過該欄，使用者清空電話按儲存後舊值還在。
  */
-const emptyToUndef = (v: unknown) => (v === '' ? undefined : v);
+const clearable = <T extends z.ZodTypeAny>(schema: T) =>
+  z.preprocess((v) => (v === '' ? null : v), schema.nullable().optional());
 
 export const createSupplierSchema = z.object({
-  name: z.string().min(1).max(100),
-  contactName: z.preprocess(emptyToUndef, z.string().max(100).optional()),
-  phone: z.preprocess(emptyToUndef, z.string().max(50).optional()),
-  taxId: z.preprocess(emptyToUndef, z.string().max(20).optional()),
+  name: requiredName(100),
+  contactName: clearable(z.string().max(100)),
+  phone: clearable(z.string().max(50)),
+  taxId: clearable(z.string().max(20)),
   paymentTermType: paymentTermTypeSchema.default('CASH'),
   paymentTermDays: z.coerce.number().int().min(0).max(365).default(0),
-  notes: z.preprocess(emptyToUndef, z.string().max(1000).optional()),
+  notes: clearable(z.string().max(1000)),
   // v1.4 擴充欄位
-  address: z.preprocess(emptyToUndef, z.string().max(200).optional()),
-  email: z.preprocess(emptyToUndef, z.string().email().max(200).optional()),
-  mobile: z.preprocess(emptyToUndef, z.string().max(50).optional()),
-  lineId: z.preprocess(emptyToUndef, z.string().max(100).optional()),
-  category: z.preprocess(emptyToUndef, supplierCategorySchema.optional()),
-  bankName: z.preprocess(emptyToUndef, z.string().max(100).optional()),
-  bankAccountNumber: z.preprocess(emptyToUndef, z.string().max(50).optional()),
-  bankAccountName: z.preprocess(emptyToUndef, z.string().max(100).optional()),
+  address: clearable(z.string().max(200)),
+  email: clearable(z.string().email().max(200)),
+  mobile: clearable(z.string().max(50)),
+  lineId: clearable(z.string().max(100)),
+  category: clearable(supplierCategorySchema),
+  bankName: clearable(z.string().max(100)),
+  bankAccountNumber: clearable(z.string().max(50)),
+  bankAccountName: clearable(z.string().max(100)),
 });
 
 export type CreateSupplierInput = z.infer<typeof createSupplierSchema>;

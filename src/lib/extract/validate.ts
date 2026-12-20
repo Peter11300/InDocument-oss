@@ -125,7 +125,8 @@ export function validate({ result, knownSuppliers, now = new Date() }: ValidateI
   let sumCheckOk = false;
   let totalConf = 0;
   if (result.total != null && computedTotal > 0) {
-    const diffPct = Math.abs(result.total - computedTotal) / result.total;
+    // 分母取絕對值：總額被讀成負數時，差距會變負數而「通過」對拍
+    const diffPct = Math.abs(result.total - computedTotal) / Math.abs(result.total);
     if (diffPct < 0.01) {
       sumCheckOk = true;
       totalConf = 1.0;

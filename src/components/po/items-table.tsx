@@ -9,6 +9,8 @@ import { formatTWD } from '@/lib/i18n/zh-TW';
 import { cn } from '@/lib/utils';
 import Decimal from 'decimal.js';
 import type { PoItemRow } from './types';
+import { numericInput } from '@/lib/calculations';
+import { computePurchaseOrderTotals } from '@/lib/po/totals';
 
 type Props = {
   items: PoItemRow[];
@@ -62,27 +64,18 @@ export function PoItemsTable({ items, onChange, taxRate, taxIncluded, readOnly }
   };
 
   const lineAmount = (it: PoItemRow): Decimal =>
-    new Decimal(it.quantity || '0')
-      .times(it.unitPrice || '0')
+    new Decimal(numericInput(it.quantity))
+      .times(numericInput(it.unitPrice))
       .toDecimalPlaces(TWO_DP, Decimal.ROUND_HALF_UP);
 
-  const validItems = items.filter(
-    (it) => it.itemName.trim() && parseFloat(it.unitPrice || '0') > 0,
-  );
-  const grossSum = validItems.reduce((acc, it) => acc.plus(lineAmount(it)), new Decimal(0));
-  const taxRateD = new Decimal(taxRate);
-  let subtotal: Decimal;
-  let taxAmount: Decimal;
-  if (taxIncluded) {
-    subtotal = grossSum
-      .dividedBy(new Decimal(1).plus(taxRateD))
-      .toDecimalPlaces(TWO_DP, Decimal.ROUND_HALF_UP);
-    taxAmount = grossSum.minus(subtotal);
-  } else {
-    subtotal = grossSum;
-    taxAmount = grossSum.times(taxRateD).toDecimalPlaces(TWO_DP, Decimal.ROUND_HALF_UP);
-  }
-  const total = subtotal.plus(taxAmount);
+  // 與伺服器同一支函式算：送出時也只過濾沒填品名的列
+  const { subtotal, taxAmount, total } = computePurchaseOrderTotals({
+    items: items
+      .filter((it) => it.itemName.trim())
+      .map((it) => ({ quantity: numericInput(it.quantity), unitPrice: numericInput(it.unitPrice) })),
+    taxRate,
+    taxIncluded,
+  });
 
   return (
     <Card>
@@ -216,15 +209,15 @@ export function PoItemsTable({ items, onChange, taxRate, taxIncluded, readOnly }
           <div className="w-64 space-y-1.5 text-sm">
             <div className="flex justify-between">
               <span className="text-text-2">未稅小計</span>
-              <span className="num text-text">{formatTWD(subtotal.toFixed(2), false)}</span>
+              <span className="num text-text">{formatTWD(subtotal, false)}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-text-2">營業稅 {Number(taxRate) * 100}%</span>
-              <span className="num text-text">{formatTWD(taxAmount.toFixed(2), false)}</span>
+              <span className="num text-text">{formatTWD(taxAmount, false)}</span>
             </div>
             <div className="flex justify-between border-t border-border pt-2 text-base font-bold">
               <span className="text-text">含稅總計</span>
-              <span className="num text-brand-soft-text">{formatTWD(total.toFixed(2), false)}</span>
+              <span className="num text-brand-soft-text">{formatTWD(total, false)}</span>
             </div>
           </div>
         </div>

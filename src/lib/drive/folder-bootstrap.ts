@@ -6,7 +6,7 @@
  * 用 drive.file scope，app 自己建立的 folder 完全可控（後續 list / copy / delete 都有權限）。
  */
 
-import type { drive_v3 } from 'googleapis';
+import type { drive_v3 } from 'googleapis/build/src/apis/drive';
 import { prisma } from '../prisma';
 import { withDriveAuth } from './oauth-client';
 

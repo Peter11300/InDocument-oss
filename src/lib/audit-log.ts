@@ -35,3 +35,21 @@ export async function writeAuditLog(
     },
   });
 }
+
+/** 一次寫多筆（批次操作用），一句 INSERT。 */
+export async function writeAuditLogs(
+  tx: Prisma.TransactionClient | PrismaClient,
+  inputs: AuditInput[],
+): Promise<void> {
+  if (inputs.length === 0) return;
+  await tx.auditLog.createMany({
+    data: inputs.map(({ userId, action, entityType, entityId, diff, metadata }) => ({
+      userId,
+      action,
+      entityType,
+      entityId,
+      diff,
+      metadata,
+    })),
+  });
+}

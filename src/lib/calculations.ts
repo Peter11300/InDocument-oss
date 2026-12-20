@@ -20,19 +20,21 @@ export type CalcInput = {
 
 export type CalcResult = {
   subtotal: string;   // 未稅小計
-  taxAmount: string;  // 稅額
+  taxAmount: string;  // 稅額（整數元）
   total: string;      // 含稅合計
   itemAmounts: string[]; // 各品項金額（quantity × unitPrice，含稅 / 未稅依 taxIncluded）
 };
 
 const TWO_DP = 2;
+const wholeDollar = (d: Decimal) => d.toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
 
 /**
  * 計算進貨單金額。
  * - 每個品項 amount = round(qty × unitPrice, 2)
- * - subtotal = sum(itemAmounts)（若 taxIncluded，先扣稅還原）
- * - taxAmount = round(subtotal × taxRate, 2)
- * - total = subtotal + taxAmount
+ * - 稅額四捨五入到「元」，用整張合計算、不逐項進位，才會與發票一致
+ *   （營業稅法第 14 條、施行細則第 32 條之 1：尾數不滿通用貨幣一元者，按四捨五入計算）
+ * - 外加稅：taxAmount = round(subtotal × taxRate)，total = subtotal + taxAmount
+ * - 含稅：total = sum(itemAmounts)，taxAmount = round(total ÷ (1 + taxRate) × taxRate)，subtotal = total − taxAmount
  */
 export function calculatePurchaseOrder(input: CalcInput): CalcResult {
   const taxRate = new Decimal(input.taxRate ?? 0);
@@ -48,15 +50,13 @@ export function calculatePurchaseOrder(input: CalcInput): CalcResult {
   let taxAmount: Decimal;
 
   if (taxIncluded) {
-    // unitPrice 已含稅，反推未稅 subtotal
+    // unitPrice 已含稅，反推稅額；總額不變。先乘後除，剛好 0.5 元時才不會被除不盡的尾數影響
     const grossTotal = itemAmounts.reduce((acc, x) => acc.plus(x), new Decimal(0));
-    subtotal = grossTotal
-      .dividedBy(new Decimal(1).plus(taxRate))
-      .toDecimalPlaces(TWO_DP, Decimal.ROUND_HALF_UP);
-    taxAmount = grossTotal.minus(subtotal);
+    taxAmount = wholeDollar(grossTotal.times(taxRate).dividedBy(new Decimal(1).plus(taxRate)));
+    subtotal = grossTotal.minus(taxAmount);
   } else {
     subtotal = itemAmounts.reduce((acc, x) => acc.plus(x), new Decimal(0));
-    taxAmount = subtotal.times(taxRate).toDecimalPlaces(TWO_DP, Decimal.ROUND_HALF_UP);
+    taxAmount = wholeDollar(subtotal.times(taxRate));
   }
 
   const total = subtotal.plus(taxAmount);
@@ -85,4 +85,9 @@ export function sumAmounts(values: Array<string | number | Decimal>): string {
   return values
     .reduce<Decimal>((acc, v) => acc.plus(new Decimal(v)), new Decimal(0))
     .toFixed(TWO_DP);
+}
+
+/** 表單輸入中的數字（空白、「1.」、注音半成品）→ 可以計算的字串；還不是數字就當 0，不可讓畫面當掉 */
+export function numericInput(v: string): string {
+  return /^\d+(\.\d*)?$|^\.\d+$/.test(v.trim()) ? v.trim() : '0';
 }

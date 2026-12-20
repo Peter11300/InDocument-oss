@@ -27,8 +27,8 @@ const samples: Sample[] = [
         { quantity: '12', unitPrice: '25.00' },   // 300
       ],
     },
-    // subtotal 2224；tax 111.20；total 2335.20
-    expected: { subtotal: '2224.00', taxAmount: '111.20', total: '2335.20' },
+    // subtotal 2224；tax 111.20 → 111（稅額到元）；total 2335
+    expected: { subtotal: '2224.00', taxAmount: '111.00', total: '2335.00' },
   },
   {
     label: '中油瓦斯 — 含稅一筆',
@@ -63,8 +63,8 @@ const samples: Sample[] = [
         { quantity: '1.5', unitPrice: '99.00' },   // 148.50
       ],
     },
-    // sub 618.50；tax 30.925 → round half up → 30.93；total 649.43
-    expected: { subtotal: '618.50', taxAmount: '30.93', total: '649.43' },
+    // sub 618.50；tax 30.925 → 31（稅額到元）；total 649.50
+    expected: { subtotal: '618.50', taxAmount: '31.00', total: '649.50' },
   },
   {
     label: '紙品行 — 零稅率',

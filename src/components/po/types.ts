@@ -1,3 +1,5 @@
+import { getTaiwanDateIso } from '@/lib/taiwan-time';
+
 /**
  * 共用型別：建單 / 編輯表單共用的 client-side 狀態形狀。
  */
@@ -39,7 +41,7 @@ export const blankItemRow = (): PoItemRow => ({
 export const blankPaymentRow = (): PoPaymentRow => ({
   id: crypto.randomUUID(),
   amount: '',
-  paidAt: new Date().toISOString().slice(0, 10),
+  paidAt: getTaiwanDateIso(),
   paymentMethod: '現金',
   notes: '',
   clientRequestId: crypto.randomUUID(),

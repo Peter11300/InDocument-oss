@@ -14,13 +14,14 @@ import { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
 
 // 受多租戶保護的 model；其他（Account / Session / VerificationToken / User 自身）不適用
-const SCOPED_MODELS = [
+export const SCOPED_MODELS = [
   'supplier',
   'purchaseOrder',
   'payment',
   'attachment',
   'auditLog',
   'driveFile',
+  'knownMerchant',
 ] as const;
 
 // 透過父關聯隔離的 model：自身沒 userId，透過 relation 上的 userId 過濾。
@@ -49,6 +50,12 @@ export function createScopedPrisma(userId: string) {
   };
   const isAnyScoped = (model: string) =>
     isScopedModel(model) || relationScopedFor(model) !== null;
+  // 無法安全注入 userId 的操作：不處理就會原樣送出、跨租戶，所以一律拒絕
+  const reject = (op: string) =>
+    async <A, R>({ model, args, query }: { model: string; args: A; query: (args: A) => R }) => {
+      if (!isAnyScoped(model)) return query(args);
+      throw new Error(`[scoped-prisma] ${model}.${op} 無法自動帶入 userId，請改用 findFirst / create / update`);
+    };
 
   return prisma.$extends({
     name: 'tenantScope',
@@ -68,6 +75,10 @@ export function createScopedPrisma(userId: string) {
             `[scoped-prisma] ${model}.findUnique 在多租戶情境下不安全，請改用 findFirst({ where: { id, userId } })`,
           );
         },
+        findUniqueOrThrow: reject('findUniqueOrThrow'),
+        upsert: reject('upsert'),
+        createMany: reject('createMany'),
+        createManyAndReturn: reject('createManyAndReturn'),
         async findMany({ model, args, query }) {
           return query(inject(model, args) as typeof args);
         },

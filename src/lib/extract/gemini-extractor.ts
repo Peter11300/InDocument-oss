@@ -10,7 +10,7 @@
 import { GoogleGenerativeAI, SchemaType } from '@google/generative-ai';
 import { env } from '../env';
 import { SYSTEM_PROMPT, buildUserPrompt, RESPONSE_SCHEMA } from './prompts';
-import { GeminiResultSchema, type GeminiResult } from './parse-result';
+import { GeminiResultSchema, sanitizeGeminiResult, type GeminiResult } from './parse-result';
 import { isGeminiQuotaError, isRetryable, stripJsonWrapper, withTimeout } from './gemini-utils';
 import {
   reserveGeminiBudget,
@@ -125,7 +125,7 @@ export async function extractStructured({
       }
 
       return {
-        result: validated.data,
+        result: sanitizeGeminiResult(validated.data),
         rawResponse: responseText,
         tokensIn: usage?.promptTokenCount,
         tokensOut: usage?.candidatesTokenCount,

@@ -26,6 +26,7 @@ import { DirectReceiptUpload } from '@/components/drafts/direct-receipt-upload';
 import { PLACEHOLDER_SUPPLIER_NAME } from '@/lib/drive/sync';
 import { checkDailyOcrQuota } from '@/lib/ocr-quota';
 import { env } from '@/lib/env';
+import { AUTO_DRAFT_SOURCES } from '@/lib/po/draft-sources';
 
 export const dynamic = 'force-dynamic';
 
@@ -56,25 +57,25 @@ export default async function DraftsInboxPage() {
   const session = await auth();
   if (!session?.user?.id) redirect('/login');
 
-  const user = await prisma.user.findUnique({
+  const userQ = prisma.user.findUnique({
     where: { id: session.user.id },
     select: { driveSyncEnabled: true, driveFolderId: true },
   });
 
   // 「正在辨識中」紀錄（user 拍照後 cron 處理 ~5-15s/張，期間 status='processing'）
-  const processingCount = await prisma.driveFile.count({
+  const processingQ = prisma.driveFile.count({
     where: { userId: session.user.id, status: 'processing' },
   });
   // 失敗中等 retry 的紀錄（永不放棄策略下 cron 每 5 min 自動重試）
-  const failedCount = await prisma.driveFile.count({
+  const failedQ = prisma.driveFile.count({
     where: { userId: session.user.id, status: 'failed' },
   });
 
-  const drafts = await prisma.purchaseOrder.findMany({
+  const draftsQ = prisma.purchaseOrder.findMany({
     where: {
       userId: session.user.id,
       status: 'PENDING_REVIEW',
-      sourceType: { in: ['DRIVE_AUTO', 'OCR'] },
+      sourceType: { in: AUTO_DRAFT_SOURCES },
       discardedAt: null,
     },
     include: {
@@ -85,7 +86,14 @@ export default async function DraftsInboxPage() {
     orderBy: { createdAt: 'desc' },
   });
 
-  const quota = await checkDailyOcrQuota(session.user.id);
+  // 五個查詢互不相依，一起送出
+  const [user, processingCount, failedCount, drafts, quota] = await Promise.all([
+    userQ,
+    processingQ,
+    failedQ,
+    draftsQ,
+    checkDailyOcrQuota(session.user.id),
+  ]);
   const directOcrEnabled = Boolean(env.GEMINI_API_KEY);
 
   const totalCount = drafts.length;

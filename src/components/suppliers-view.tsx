@@ -424,22 +424,23 @@ function SupplierFormModal({ mode, supplier, onClose, onSaved }: ModalProps) {
     setSubmitting(true);
     setError(null);
     try {
+      // 空欄照送空字串：伺服器會存成 null，編輯時才清得掉舊值
       const body = {
         name: form.name.trim(),
-        contactName: form.contactName || undefined,
-        phone: form.phone || undefined,
-        taxId: form.taxId || undefined,
+        contactName: form.contactName,
+        phone: form.phone,
+        taxId: form.taxId,
         paymentTermType: form.paymentTermType,
         paymentTermDays: parseInt(form.paymentTermDays || '0', 10),
-        notes: form.notes || undefined,
-        address: form.address || undefined,
-        email: form.email || undefined,
-        mobile: form.mobile || undefined,
-        lineId: form.lineId || undefined,
-        category: form.category || undefined,
-        bankName: form.bankName || undefined,
-        bankAccountNumber: form.bankAccountNumber || undefined,
-        bankAccountName: form.bankAccountName || undefined,
+        notes: form.notes,
+        address: form.address,
+        email: form.email,
+        mobile: form.mobile,
+        lineId: form.lineId,
+        category: form.category,
+        bankName: form.bankName,
+        bankAccountNumber: form.bankAccountNumber,
+        bankAccountName: form.bankAccountName,
       };
       const url = mode === 'edit' && supplier ? `/api/suppliers/${supplier.id}` : '/api/suppliers';
       const method = mode === 'edit' ? 'PATCH' : 'POST';

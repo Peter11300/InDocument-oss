@@ -25,6 +25,8 @@ type Initial = {
   orderNumber: string | null;
   orderDate: string;
   dueDate: string;
+  /** 使用者手動改過到期日；false 的自動草稿確認時會依付款條件重算 */
+  dueDateManual: boolean;
   invoiceNumber: string | null;
   supplierName: string;
   notes: string | null;
@@ -51,7 +53,11 @@ export function EditPurchaseOrderForm({
   const [supplierName, setSupplierName] = useState(initial.supplierName);
   const [orderDate, setOrderDate] = useState(initial.orderDate);
   const [dueDate, setDueDate] = useState(initial.dueDate);
-  const [dueDateAuto, setDueDateAuto] = useState(false); // 編輯時預設不自動，沿用原值
+  // 自動建立的草稿若沒被手動改過，確認時會依付款條件重算 → 預設顯示自動日期，畫面與存檔結果一致；
+  // 其他情況沿用原值
+  const [dueDateAuto, setDueDateAuto] = useState(
+    initial.status === 'PENDING_REVIEW' && !initial.dueDateManual,
+  );
   const [invoiceNumber, setInvoiceNumber] = useState(initial.invoiceNumber ?? '');
   const [notes, setNotes] = useState(initial.notes ?? '');
   const [taxRate, setTaxRate] = useState(initial.taxRate);
@@ -102,6 +108,8 @@ export function EditPurchaseOrderForm({
     const payload: Record<string, unknown> = {
       notes: notes || undefined,
       dueDate: dueDateAuto ? autoDueDate : dueDate,
+      // 明講是否手動：勾「自動」的草稿確認時才會依最新付款條件重算
+      dueDateManual: !dueDateAuto,
       invoiceNumber: invoiceNumber || null,
     };
 

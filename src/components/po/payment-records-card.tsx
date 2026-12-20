@@ -6,12 +6,14 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Icon } from '@/components/ui/icon';
 import Decimal from 'decimal.js';
+import { getTaiwanDateIso } from '@/lib/taiwan-time';
 import type { PoPaymentRow } from './types';
+import { numericInput } from '@/lib/calculations';
 
 const blank = (): PoPaymentRow => ({
   id: crypto.randomUUID(),
   amount: '',
-  paidAt: new Date().toISOString().slice(0, 10),
+  paidAt: getTaiwanDateIso(),
   paymentMethod: '現金',
   notes: '',
   clientRequestId: crypto.randomUUID(),
@@ -33,7 +35,7 @@ export function PoPaymentRecordsCard({
   const remove = (id: string) => onChange(payments.filter((p) => p.id !== id));
 
   const sum = payments.reduce(
-    (acc, p) => acc.plus(new Decimal(p.amount || '0')),
+    (acc, p) => acc.plus(new Decimal(numericInput(p.amount))),
     new Decimal(0),
   );
   const remaining = Decimal.max(total.minus(sum), 0);

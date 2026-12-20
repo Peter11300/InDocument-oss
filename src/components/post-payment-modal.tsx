@@ -7,9 +7,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Icon, type IconName } from '@/components/ui/icon';
 import { formatTWD, t } from '@/lib/i18n/zh-TW';
-import { isoDate } from '@/lib/po/auto-due-date';
 import { inferPaymentMethod, type PaymentTermLike } from '@/lib/po/payment-methods';
 import { cn } from '@/lib/utils';
+import { getTaiwanDateIso } from '@/lib/taiwan-time';
 
 type Target = {
   id: string;
@@ -45,7 +45,7 @@ export function PostPaymentModal({
   onClose: () => void;
   onSuccess: () => void;
 }) {
-  const [paidAt, setPaidAt] = useState(() => isoDate(new Date()));
+  const [paidAt, setPaidAt] = useState(() => getTaiwanDateIso());
   const initialMethod = (() => {
     const types = new Set(targets.map((tg) => tg.paymentTermType ?? null));
     if (types.size === 1) return inferPaymentMethod([...types][0]);
@@ -65,23 +65,26 @@ export function PostPaymentModal({
     setError(null);
 
     try {
-      const res = await fetch('/api/payments/batch', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          paidAt,
-          paymentMethod,
-          items: targets.map((tg) => ({
-            purchaseOrderId: tg.id,
-            clientRequestId: crypto.randomUUID(),
-          })),
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.ok) {
-        setError(json.error?.message ?? '過帳失敗');
-        setSubmitting(false);
-        return;
+      // API 一次最多 50 張。中途失敗再按一次是安全的：已付清的會被略過
+      for (let i = 0; i < targets.length; i += 50) {
+        const res = await fetch('/api/payments/batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            paidAt,
+            paymentMethod,
+            items: targets.slice(i, i + 50).map((tg) => ({
+              purchaseOrderId: tg.id,
+              clientRequestId: crypto.randomUUID(),
+            })),
+          }),
+        });
+        const json = await res.json();
+        if (!res.ok || !json.ok) {
+          setError(json.error?.message ?? '過帳失敗');
+          setSubmitting(false);
+          return;
+        }
       }
       onSuccess();
     } catch {

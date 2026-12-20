@@ -35,6 +35,9 @@ import { validate } from '../extract/validate';
 import { isValidTaiwanTaxId } from '../extract/validators';
 import { maskRawText, type GeminiResult } from '../extract/parse-result';
 import { nextOrderNumber } from '../po/order-number';
+import { draftDueDate } from '../po/draft-due-date';
+import { capConfidence, draftAmounts } from '../po/draft-amounts';
+import { getTaiwanDateIso } from '../taiwan-time';
 import { tryVisionExtract, type VisionExtractSuccess } from './vision-pipeline';
 import { checkDailyOcrQuota } from '../ocr-quota';
 import { GeminiBudgetExceededError } from '../gemini-budget';
@@ -44,6 +47,7 @@ import { env } from '../env';
 const PLACEHOLDER_SUPPLIER_NAME = '（OCR 待確認廠商）';
 /** 單輪單一使用者最多處理張數，避免單一帳號一次上傳數百張圖拖垮整體排程與 Gemini 配額 */
 const MAX_FILES_PER_RUN = 10;
+const LIST_LIMIT = 50; // 一輪最多列幾張新檔
 /** 失敗檔案重試冷卻（15 分鐘）與最長重試視窗（7 天），避免壞檔每 5 分鐘無限消耗 API 配額 */
 const RETRY_COOLDOWN_MS = 15 * 60 * 1000;
 const RETRY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -81,15 +85,14 @@ export async function syncUserDrive(userId: string): Promise<SyncResult> {
     const lastSyncAt = user?.driveLastSyncAt ?? null;
 
     // 3. list 新檔案
-    const newFiles = await listNewFiles({ drive, folderId, lastSyncAt });
+    const newFiles = await listNewFiles({ drive, folderId, lastSyncAt, limit: LIST_LIMIT });
 
-    // 4. dedup：只跳過已成功完成的（processed / duplicate / skipped），
-    //    failed 的不 skip — cron 每輪會帶它們重試（永不放棄策略，扛 Gemini transient 503/429）
+    // 4. dedup：跳過已有結果的。failed 由 4b 依冷卻時間重試，不在這裡當新檔，否則每輪都會重跑一次耗額度
     const finishedIds = await prisma.driveFile.findMany({
       where: {
         userId,
         id: { in: newFiles.map((f) => f.id) },
-        status: { in: ['processed', 'duplicate', 'skipped'] },
+        status: { in: ['processed', 'duplicate', 'skipped', 'failed'] },
       },
       select: { id: true },
     });
@@ -174,12 +177,14 @@ export async function syncUserDrive(userId: string): Promise<SyncResult> {
         processed += 1;
       } catch (err: unknown) {
         if (err instanceof GeminiBudgetExceededError) {
+          // 已標成 processing，不改回 failed 的話沒有任何一條路會再撿它
+          await recordFailure(userId, f, 'OCR_QUOTA_EXCEEDED', err);
           if (err.isGlobal) throw err;
           skipped += 1;
           break;
         }
         const code = errorCodeOf(err);
-        if (code === 'FILE_TOO_LARGE') {
+        if (FINAL_STATUS[code]) {
           skipped += 1;
         } else {
           failed += 1;
@@ -188,10 +193,14 @@ export async function syncUserDrive(userId: string): Promise<SyncResult> {
       }
     }
 
-    // 8. 寫 lastSyncAt
+    // 8. 寫 lastSyncAt。還有新檔沒輪到（每輪張數上限、額度用完、清單只列前 N 筆）時，
+    //    只能推進到最早那張之前；直接寫現在的話，它們下一輪就不會再被列出來，照片無聲消失
+    const attempted = new Set(todo.slice(0, processed + failed + skipped).map((f) => f.id));
+    const pending = todoNew.filter((f) => !attempted.has(f.id)).map((f) => f.modifiedTime.getTime());
+    if (newFiles.length >= LIST_LIMIT) pending.push(newFiles[newFiles.length - 1].modifiedTime.getTime());
     await prisma.user.update({
       where: { id: userId },
-      data: { driveLastSyncAt: new Date() },
+      data: { driveLastSyncAt: pending.length > 0 ? new Date(Math.min(...pending) - 1000) : new Date() },
     });
 
     return {
@@ -317,8 +326,8 @@ async function processOneFile({
     validation = validate({ result, knownSuppliers });
   }
 
-  // 7. 計算金額（server-side，不信 OCR）
-  const totals = computeServerTotals(result);
+  // 7. 計算金額與稅別（server-side 由品項重算，與確認時同一套算法）
+  const totals = draftAmounts(result);
 
   // 8. Transaction：建 PO + items + Attachment + DriveFile
   // supplier 處理：
@@ -331,8 +340,8 @@ async function processOneFile({
     ocrSupplierName: result.supplierName ?? null,
     ocrSupplierTaxId: result.supplierTaxId ?? null,
   });
-  const orderDate = result.orderDate ? new Date(result.orderDate) : new Date();
-  const dueDate = orderDate; // 預設 = orderDate；review 時 user 改
+  // 沒讀到日期 → 台灣今天（直接 new Date() 在台灣 08:00 前會落在 UTC 的前一天）
+  const orderDate = new Date(`${result.orderDate ?? getTaiwanDateIso()}T12:00:00Z`);
 
   await prisma.$transaction(async (tx) => {
     // 進貨單號：用既有 nextOrderNumber 邏輯生 P-YYYYMMDD-NNN
@@ -351,19 +360,22 @@ async function processOneFile({
         status: 'PENDING_REVIEW', // OCR 自動建立 → 待 user 確認轉正式
         driveFileId: driveFile.id,
         orderDate,
-        dueDate,
+        // 依供應商付款條件；確認時再依最新條件重算（confirm-draft.ts）
+        dueDate: await draftDueDate(tx, userId, supplierId, orderDate),
         subtotal: new Prisma.Decimal(totals.subtotal),
         taxAmount: new Prisma.Decimal(totals.taxAmount),
         total: new Prisma.Decimal(totals.total),
-        taxRate: new Prisma.Decimal(0.05),
-        taxIncluded: false,
+        taxRate: totals.taxRate,
+        taxIncluded: totals.taxIncluded,
         notes: result.notes ? maskRawText(result.notes) : null,
         // 新 e-invoice 欄位（Vision path 才有，fallback path 為 null）
         invoiceNumber: visionSuccess?.einvoiceFields.invoiceNumber ?? null,
         invoiceDate: visionSuccess?.einvoiceFields.invoiceDate ?? null,
         invoiceRandomCode: visionSuccess?.einvoiceFields.invoiceRandomCode ?? null,
         extractionMethod,
-        confidenceLevel: visionSuccess?.einvoiceFields.confidenceLevel ?? null,
+        confidenceLevel: visionSuccess
+          ? capConfidence(visionSuccess.einvoiceFields.confidenceLevel, totals.matchesFace)
+          : null,
         ocrConfidence: {
           confidence: validation.confidence,
           warnings: validation.warnings,
@@ -380,14 +392,7 @@ async function processOneFile({
         } as Prisma.InputJsonValue,
         ocrRawText,
         items: {
-          create: (result.items ?? []).map((it) => ({
-            itemName: it.itemName,
-            unit: it.unit ?? '',
-            quantity: new Prisma.Decimal(it.quantity ?? 0),
-            unitPrice: new Prisma.Decimal(it.unitPrice ?? 0),
-            // amount round 到整數，跟 subtotal/total 計算口徑一致
-            amount: new Prisma.Decimal(Math.round((it.quantity ?? 0) * (it.unitPrice ?? 0))),
-          })),
+          create: totals.items,
         },
       },
     });
@@ -421,7 +426,7 @@ async function processOneFile({
         ocrProvider,
         extractorProvider,
         attachmentId: att.id,
-        rawResponse: rawResponse?.slice(0, 8000) ?? null,
+        rawResponse: rawResponse ? maskRawText(rawResponse).slice(0, 8000) : null,
       },
       update: {
         fileName: driveFile.name,
@@ -433,7 +438,7 @@ async function processOneFile({
         extractorProvider,
         errorCode: null,
         attachmentId: att.id,
-        rawResponse: rawResponse?.slice(0, 8000) ?? null,
+        rawResponse: rawResponse ? maskRawText(rawResponse).slice(0, 8000) : null,
         processedAt: new Date(),
       },
     });
@@ -463,27 +468,6 @@ async function processOneFile({
   }
 }
 
-function computeServerTotals(result: GeminiResult): {
-  subtotal: number;
-  taxAmount: number;
-  total: number;
-} {
-  // 從 items 重算 subtotal（不信 OCR 的 subtotal / total）
-  // 台灣進貨單習慣**整數**（OCR 抓到的小數值通常是估算精度，非真實票面）
-  const subtotalRaw = (result.items ?? []).reduce(
-    (s, it) => s + (it.quantity ?? 0) * (it.unitPrice ?? 0),
-    0,
-  );
-  const taxAmountRaw = result.taxAmount ?? 0;
-  const subtotal = Math.round(subtotalRaw);
-  const taxAmount = Math.round(taxAmountRaw);
-  return {
-    subtotal,
-    taxAmount,
-    total: subtotal + taxAmount,
-  };
-}
-
 // ============================================================
 // Supplier resolution — fuzzy match 找不到就用 OCR 抓的名字自動建立
 // ============================================================
@@ -495,7 +479,8 @@ type ResolveSupplierArgs = {
   ocrSupplierTaxId: string | null;
 };
 
-async function resolveOrCreateSupplier({
+/** 辨識結果 → 供應商 id（找不到就建）。Drive 同步與收據直傳共用 */
+export async function resolveOrCreateSupplier({
   userId,
   matchedSupplierId,
   ocrSupplierName,
@@ -504,16 +489,25 @@ async function resolveOrCreateSupplier({
   // 1. 統編精確 match 優先（最可靠的 identifier；統編是政府唯一發配的 8 碼 + checksum）
   //    通過 checksum 才信任：B2C 證明聯常印「賣方 00001234」這種 POS 內部碼，
   //    checksum 不過 → 不能拿來當 supplier match 依據
-  if (ocrSupplierTaxId && isValidTaiwanTaxId(ocrSupplierTaxId)) {
+  const validTaxId = ocrSupplierTaxId && isValidTaiwanTaxId(ocrSupplierTaxId) ? ocrSupplierTaxId : null;
+  if (validTaxId) {
     const byTaxId = await prisma.supplier.findFirst({
-      where: { userId, taxId: ocrSupplierTaxId },
+      where: { userId, taxId: validTaxId },
       select: { id: true },
     });
     if (byTaxId) return byTaxId.id;
   }
 
-  // 2. fuzzy name match 找到 → 用既有
-  if (matchedSupplierId) return matchedSupplierId;
+  // 2. fuzzy name match 找到 → 用既有。但兩邊統編都有且不同就是兩家公司（大明蔬果行／大成蔬果行），不可併帳
+  if (matchedSupplierId) {
+    const other = validTaxId
+      ? await prisma.supplier.findFirst({
+          where: { id: matchedSupplierId, userId, taxId: { not: null } },
+          select: { id: true },
+        })
+      : null;
+    if (!other) return matchedSupplierId;
+  }
 
   const ocrName = ocrSupplierName?.trim() || null;
 
@@ -528,7 +522,7 @@ async function resolveOrCreateSupplier({
   return ensureSupplierByName(
     userId,
     ocrName,
-    ocrSupplierTaxId && isValidTaiwanTaxId(ocrSupplierTaxId) ? ocrSupplierTaxId : null,
+    validTaxId,
     'OCR 自動建立 — 請於 review 時確認 / 補齊資料',
   );
 }
@@ -581,18 +575,28 @@ async function ensureSupplierByName(
   });
   if (existing) return existing.id;
 
-  const created = await prisma.supplier.create({
-    data: {
-      userId,
-      name,
-      taxId,
-      paymentTermType: 'CASH',
-      paymentTermDays: 0,
-      notes,
-    },
-    select: { id: true },
-  });
-  return created.id;
+  try {
+    const created = await prisma.supplier.create({
+      data: {
+        userId,
+        name,
+        taxId,
+        paymentTermType: 'CASH',
+        paymentTermDays: 0,
+        notes,
+      },
+      select: { id: true },
+    });
+    return created.id;
+  } catch (e) {
+    // 一次傳兩張同一家新廠商的照片：兩邊都查不到、都去建，後到的沿用先建好的那筆
+    if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002')) throw e;
+    const winner = await prisma.supplier.findFirstOrThrow({
+      where: { userId, OR: [{ name }, ...(taxId ? [{ taxId }] : [])] },
+      select: { id: true },
+    });
+    return winner.id;
+  }
 }
 
 export { PLACEHOLDER_SUPPLIER_NAME };
@@ -616,14 +620,14 @@ async function recordFailure(
       fileName: f.name,
       mimeType: f.mimeType,
       driveModifiedTime: f.modifiedTime,
-      status: code === 'FILE_TOO_LARGE' ? 'skipped' : 'failed',
+      status: FINAL_STATUS[code] ?? 'failed',
       errorCode: code,
-      rawResponse: message.slice(0, 2000),
+      rawResponse: maskRawText(message).slice(0, 2000),
     },
     update: {
-      status: code === 'FILE_TOO_LARGE' ? 'skipped' : 'failed',
+      status: FINAL_STATUS[code] ?? 'failed',
       errorCode: code,
-      rawResponse: message.slice(0, 2000),
+      rawResponse: maskRawText(message).slice(0, 2000),
     },
   });
 }
@@ -643,7 +647,21 @@ function makeError(code: string, message: string): CodedError {
   return new CodedError(code, message);
 }
 
+/** 重試也不會有不同結果的錯誤 → 直接定案的狀態；其餘一律 failed 等重試 */
+const FINAL_STATUS: Record<string, string | undefined> = {
+  FILE_TOO_LARGE: 'skipped',
+  DUPLICATE: 'duplicate',
+};
+
 function errorCodeOf(err: unknown): string {
+  // 同一張發票或同一個檔案已經建過單：每次重試都會再耗一次辨識額度
+  if (
+    err instanceof Prisma.PrismaClientKnownRequestError &&
+    err.code === 'P2002' &&
+    /invoiceNumber|storageKey|driveFileId/.test(String(err.meta?.target ?? ''))
+  ) {
+    return 'DUPLICATE';
+  }
   if (err instanceof CodedError) return err.code;
   if (err instanceof Error && err.message?.includes('SCHEMA_FAIL')) return 'SCHEMA_FAIL';
   if (err instanceof Error && err.message?.includes('timeout')) return 'TIMEOUT';

@@ -5,7 +5,7 @@
  * 配合 PurchaseOrder.driveFileId @unique，重複處理會被 DB 擋下不會重建單。
  */
 
-import type { drive_v3 } from 'googleapis';
+import type { drive_v3 } from 'googleapis/build/src/apis/drive';
 import { env } from '../env';
 
 export type DriveFileEntry = {

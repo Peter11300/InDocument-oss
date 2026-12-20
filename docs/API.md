@@ -5,10 +5,11 @@
 - 成功：`{ ok: true, data: ... }`
 - 失敗：`{ ok: false, error: { code, message, details? } }`
 
-未登入訪問 `/api/*`（除 `/api/auth/*`、`/api/health`、`/api/cron/*`）→ middleware 直接回 401 `UNAUTHORIZED` JSON（不 redirect 到 /login，避免破壞 fetch）。
+未登入訪問 `/api/*` → 401 `UNAUTHORIZED` JSON（不 redirect 到 /login，避免破壞 fetch）。這道檢查在各路由的 `withAuth`，middleware 對 `/api/*` 一律放行；因此**新路由沒包 `withAuth` 就等於公開**。刻意不走登入的路由只有：`/api/auth/*`、`/api/health`、`/api/cron/*`（`X-Cron-Secret`）。
 
 > v1（2026-05-05）新增 `ApiError` 類別：在 transaction 內可丟出，由 `withAuth` 攔截並轉成標準 `{ok:false}` 回應。攻擊者偽造 `userId` 在 query 中會被 scoped-prisma 自動覆寫。
 > v1.1（2026-05-06）新增 Drive 自動 OCR 同步、Drafts review、Cron endpoint。
+> 未發佈（2026-12-20）：草稿確認、捨棄改為條件式更新，錯誤碼有變動（見「Drafts」）。
 
 ---
 
@@ -102,21 +103,27 @@ Body（所有欄位選填）：
 {
   // CONFIRMED 也可改：
   notes?, dueDate?, invoiceNumber?,
+  dueDateManual?: boolean,       // 到期日是否為手動設定；沒送時，改了 dueDate 就視為手動
   paymentTermType? | null,       // null 表示改回沿用廠商
   paymentTermDays? | null,
 
-  // 以下只有 DRAFT 可改：
+  // 以下只有 DRAFT / PENDING_REVIEW 可改：
   supplierId? | supplierName?,
   orderDate?,
   taxRate?, taxIncluded?,
   items?: [...],
-  confirmDraft?: boolean         // true = 同時把 DRAFT 升級為 CONFIRMED
+  confirmDraft?: boolean         // true = 同時確認為 CONFIRMED
 }
 ```
+
+- `PENDING_REVIEW` 帶 `confirmDraft` 時，與下方 Drafts 的確認走同一套邏輯，在同一個 transaction 內；確認失敗，欄位修改也一起 rollback。
+- `dueDateManual=false` 的單據，確認時會依付款條件重算到期日；`true` 則保留使用者設定的日期。
 
 Errors：
 - 400 `VOIDED` — 已作廢
 - 400 `IMMUTABLE_FIELD` — CONFIRMED 嘗試修改限制欄位
+- 409 `ALREADY_PROCESSED` — 讀取後、寫入前，單據剛被確認或捨棄，請重新整理
+- 帶 `confirmDraft` 時，另有下方「確認草稿」的錯誤碼
 
 ### `POST /api/purchase-orders/[id]/void`
 
@@ -168,6 +175,8 @@ Errors：
 - 404 `NOT_FOUND` — 進貨單不存在或不屬於本租戶
 - 400 `PO_VOIDED`
 - 400 `OVERPAY` — 超過總額（details 含 total / paidAmount / attempted）
+- 400 `PO_NOT_CONFIRMED` — 進貨單還是草稿或待確認
+- 409 `DUPLICATE` — 同一個 `clientRequestId` 已用在另一張進貨單
 
 ### `POST /api/payments/batch`
 
@@ -221,6 +230,10 @@ Errors：
 
 > v1.1：所有變動寫 AuditLog（best-effort，audit 失敗不擋業務動作）。Metadata 含 IP + UA。
 
+### `GET /api/lookup/tax-id?taxId=XXXXXXXX`
+
+以統一編號查經濟部商工登記，供供應商表單自動回填。查到回 `{ found: true, ... }`，查不到回 `{ found: false, taxId }`。結果快取 1 小時，限流 30 次／分。
+
 ### `GET /api/suppliers`
 
 按 name 排序。也可透過 PO 列表取得「最近使用」(`lastUsedAt`) 給 SupplierCombobox 用。
@@ -243,20 +256,52 @@ Errors：
 
 ---
 
-## Drafts（Drive 自動建檔 review queue）⭐ v1.1
+## 收據辨識
+
+### `POST /api/receipts/upload`
+
+直接上傳收據照片，AI 辨識後建立 `PENDING_REVIEW` 進貨單（`sourceType='OCR'`）。`multipart/form-data`，欄位 `file`（JPG / PNG / WebP / HEIC，≤ 10MB）。限流 15 次／分／人。
+
+驗證、去重、辨識、建單都在 `src/lib/receipts/ingest.ts`。
+
+201：
+```ts
+{ purchaseOrderId, orderNumber, confidenceLevel: 'high' | 'medium' | 'low', recognized: boolean, quotaRemaining: number }
+```
+
+辨識不出來時仍會建立低信任草稿（`recognized: false`），讓使用者對照原圖補填。到期日依供應商付款條件計算。
+
+Errors：
+- 400 `INVALID_BODY` / `NO_FILE` / `EMPTY_FILE`、413 `FILE_TOO_LARGE`、415 `UNSUPPORTED_MIME`
+- 409 `DUPLICATE_RECEIPT` — 同一張圖傳過了（details 含 `purchaseOrderId`）
+- 409 `DUPLICATE_INVOICE` — 發票號碼已存在
+- 429 `OCR_DAILY_QUOTA_EXCEEDED` / `OCR_QUOTA_EXCEEDED` / `RATE_LIMITED`
+- 503 `OCR_NOT_CONFIGURED` — 系統沒有設定 `GEMINI_API_KEY`
+
+---
+
+## Drafts（待確認單據）⭐ v1.1
+
+來源是系統自動建立的單據：`DRIVE_AUTO`、`OCR`（清單在 `src/lib/po/draft-sources.ts`）。
 
 ### `POST /api/drafts/[id]/confirm`
 
-把 `DRIVE_AUTO` 的 DRAFT PO 升級為 `CONFIRMED` 正式進貨單。寫 `PURCHASE_ORDER_UPDATED` AuditLog。
+把 `PENDING_REVIEW` 單據確認為 `CONFIRMED`。伺服器端重算金額；使用者沒有手動設過到期日時，依「本單付款條件，沒有則用供應商條件」重算到期日。寫 `PURCHASE_ORDER_UPDATED` AuditLog。
 
 Errors：
 - 404 `NOT_FOUND` — 不存在或不屬於本租戶
-- 400 `NOT_DRAFT` — 已不是 DRAFT
-- 400 `NOT_DRIVE_AUTO` — 不是 Drive 自動建檔（請走主編輯流）
+- 400 `NOT_PENDING_REVIEW` — 不在待確認狀態
+- 400 `ALREADY_DISCARDED` — 已被捨棄
+- 400 `SUPPLIER_NOT_SET` — 供應商還是「（OCR 待確認廠商）」
+- 409 `ALREADY_PROCESSED` — 同時被別的操作確認或捨棄
 
 ### `POST /api/drafts/[id]/discard`
 
-捨棄 DRIVE_AUTO DRAFT。寫 `discardedAt` soft delete，30 天後 cron hard delete + 清 MinIO 圖片副本。
+捨棄系統自動建立的待確認單據（soft delete，寫 `discardedAt`）。與確認同時發生時，只會有一個成功。
+
+Errors：404 `NOT_FOUND`、400 `NOT_DISCARDABLE`、400 `ALREADY_DISCARDED`、409 `ALREADY_PROCESSED`
+
+> 30 天後 hard delete 並清 MinIO 尚未實作，見 `docs/TECH_DEBT.md`。
 
 ### `POST /api/drafts/batch-confirm`
 
@@ -267,7 +312,11 @@ Body：
 { ids: string[] }   // 最多 50
 ```
 
-任一筆失敗整批 rollback。
+每筆各自確認，**不會**因為一筆失敗而整批 rollback：
+```ts
+{ total, confirmed, failed, results: [{ id, status: 'confirmed' | 'failed', total?, error? }] }
+```
+`error` 為 `NOT_FOUND_OR_NOT_PENDING`、`SUPPLIER_NOT_SET`、`ZERO_TOTAL`、`ALREADY_PROCESSED` 或 `INTERNAL_ERROR`。
 
 ---
 
@@ -281,16 +330,23 @@ Body：
 3. 寫 `User.driveSyncEnabled=true` + `driveFolderId` + `driveFolderName` + `ocrConsentAt = now`
 
 Errors：
-- 401 `OAUTH_INVALID` — refresh token 失效，引導重新登入
+- 403 `DRIVE_AUTH_INVALID` — 授權失效，引導重新登入
+- 403 `DRIVE_NOT_CONNECTED` — 沒有可用的 Google 授權
 
 ### `POST /api/drive/disconnect`
 
 停用同步。`driveSyncEnabled=false`，**保留** folder + 既有 DRAFT PO（user 可繼續 review）。
 若要完全清除，未來加 `/api/drive/purge` 或 Runbook 引導手動刪除。
 
+### `POST /api/drive/upload`
+
+從網站把圖片上傳到使用者的「InDocument 收據」Drive 資料夾（`multipart/form-data`，欄位 `file`，≤ 10MB）。只上傳、不建單，由下一輪同步辨識。限流 20 次／分。
+
+Errors：400 `DRIVE_NOT_CONNECTED` / `INVALID_BODY` / `NO_FILE`、401 `DRIVE_AUTH_INVALID`、413 `FILE_TOO_LARGE`、415 `UNSUPPORTED_MIME`
+
 ### `POST /api/drive/sync-now`
 
-使用者手動觸發同步，不等 5 min cron。Server 跑 `sync.ts` pipeline，回 `{ processed, ocrSucceeded, ocrFailed, draftsCreated }`。
+使用者手動觸發同步，不等 5 min cron。Server 跑 `sync.ts` pipeline，回 `{ processed, failed, skipped, durationMs }`；處理太久時先回 `{ timeout: true, message }`，背景繼續。
 
 ---
 
@@ -307,7 +363,7 @@ Behavior：
 4. 失敗的 file 寫 `DriveFile { status: 'failed', errorCode, rawResponse }` 供 debug
 
 Errors：
-- 401 `UNAUTHORIZED` — `X-Cron-Secret` 不對
+- 401 — `X-Cron-Secret` 不對
 
 ---
 
@@ -318,7 +374,7 @@ Errors：
 - `thumb`：stream proxy（縮圖）
 - `original`（預設）：302 redirect 到 MinIO presigned URL（300 秒過期）
 
-⚠️ 上傳 API（`POST /api/attachments`）尚未實作（v1.2 plan）。
+⚠️ 替既有進貨單加附件的 API（`POST /api/attachments`）尚未實作；收據照片請走 `POST /api/receipts/upload`。
 
 ---
 
@@ -356,7 +412,9 @@ DB 層有 trigger 強制 immutable，UPDATE / DELETE 會被拒絕。
 | `NOT_FOUND` | 404 | 資源不存在或不屬於本租戶（避免側通道洩漏） |
 | `PARTIAL_NOT_FOUND` | 404 | 批次操作中某筆找不到 |
 | `INTERNAL_ERROR` | 500 | 未預期錯誤；production 訊息固定，不外洩細節 |
-| `ZERO_TOTAL` | 400 | 進貨單總額 0（非草稿） |
+| `ZERO_TOTAL` | 400 | 進貨單總額 0（建立正式單，或確認草稿時） |
+| `TOTAL_BELOW_PAID` | 400 | 草稿總額改到比已付金額還低 |
+| `DUPLICATE` | 409 | 名稱、統編等唯一值重複 |
 | `VOIDED` | 400 | 嘗試修改已作廢進貨單 |
 | `ALREADY_VOIDED` | 400 | 重複作廢 |
 | `IMMUTABLE_FIELD` | 400 | CONFIRMED 狀態修改受限欄位 |
@@ -365,9 +423,16 @@ DB 層有 trigger 強制 immutable，UPDATE / DELETE 會被拒絕。
 | `OVERPAY` | 400 | 付款超過總額（details 含 total / paidAmount / attempted） |
 | `SUPPLIER_NOT_FOUND` | 404 | 建單時 supplier 找不到 |
 | `IN_USE` | 400 | 刪除供應商時有關聯進貨單 |
-| `NOT_DRAFT` ⭐ | 400 | drafts confirm 時 PO 已不是 DRAFT |
-| `NOT_DRIVE_AUTO` ⭐ | 400 | drafts confirm 時 PO 不是 DRIVE_AUTO 來源 |
-| `OAUTH_INVALID` ⭐ | 401 | Drive refresh token 失效 |
+| `NOT_PENDING_REVIEW` | 400 | 確認時單據不在待確認狀態 |
+| `ALREADY_DISCARDED` | 400 | 單據已被捨棄 |
+| `NOT_DISCARDABLE` | 400 | 只能捨棄系統自動建立的待確認單據 |
+| `SUPPLIER_NOT_SET` | 400 | 供應商還沒設定，不能確認 |
+| `ALREADY_PROCESSED` | 409 | 同時被別的操作確認、捨棄或修改 |
+| `DUPLICATE_RECEIPT` / `DUPLICATE_INVOICE` | 409 | 收據圖片／發票號碼重複 |
+| `OCR_DAILY_QUOTA_EXCEEDED` / `OCR_QUOTA_EXCEEDED` | 429 | 個人每日／全站辨識額度用完 |
+| `RATE_LIMITED` | 429 | 操作太頻繁 |
+| `DRIVE_AUTH_INVALID` ⭐ | 403（`/api/drive/upload` 為 401） | Drive 授權失效，需重新連結 |
+| `DRIVE_NOT_CONNECTED` ⭐ | 403（`/api/drive/upload` 為 400） | 尚未連結 Google Drive |
 
 ---
 

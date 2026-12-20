@@ -1,19 +1,22 @@
 /**
  * POST /api/drafts/batch-confirm
  *
- * 一次確認多筆 DRAFT PO（限 ≤ 50 筆）。
+ * 一次確認多筆草稿（限 ≤ 50 筆），整批一個 transaction，每筆各自判斷能不能確認。
  *
  * Body: { ids: string[] }
- * 回應：每筆獨立結果 [{ id, status: 'confirmed' | 'failed', error? }]
+ * 回應：每筆獨立結果 [{ id, status: 'confirmed' | 'failed', error?, total? }]
  */
 
 import { z } from 'zod';
 import { withAuth } from '@/lib/api/with-auth';
 import { ok } from '@/lib/api/response';
-import { unsafePrisma } from '@/lib/scoped-prisma';
-import { computePurchaseOrderTotals } from '@/lib/po/totals';
-import { Prisma } from '@prisma/client';
-import { PLACEHOLDER_SUPPLIER_NAME } from '@/lib/drive/sync';
+import {
+  confirmDraft,
+  confirmDrafts,
+  type ConfirmDraftErrorCode,
+  type ConfirmDraftResult,
+} from '@/lib/po/confirm-draft';
+import { requestAuditMetadata } from '@/lib/api/request-metadata';
 
 const BodySchema = z.object({
   ids: z.array(z.string().min(1)).min(1).max(50),
@@ -26,55 +29,44 @@ type ItemResult = {
   total?: string;
 };
 
-export const POST = withAuth(async (req, { db, user }) => {
-  const body = await req.json();
-  const { ids } = BodySchema.parse(body);
+/** 沿用既有回應碼：找不到／不在待確認／已捨棄都合併為 NOT_FOUND_OR_NOT_PENDING */
+function batchErrorCode(code: ConfirmDraftErrorCode): string {
+  return code === 'SUPPLIER_NOT_SET' || code === 'ZERO_TOTAL' || code === 'ALREADY_PROCESSED'
+    ? code
+    : 'NOT_FOUND_OR_NOT_PENDING';
+}
 
-  const pos = await db.purchaseOrder.findMany({
-    where: { id: { in: ids }, status: 'PENDING_REVIEW', discardedAt: null },
-    include: {
-      items: true,
-      supplier: { select: { name: true } },
-    },
-  });
-  const poMap = new Map(pos.map((p) => [p.id, p]));
+export const POST = withAuth(async (req, { user }) => {
+  const { ids } = BodySchema.parse(await req.json());
+  const auditMetadata = requestAuditMetadata(req);
 
-  const results: ItemResult[] = [];
-  for (const id of ids) {
-    const po = poMap.get(id);
-    if (!po) {
-      results.push({ id, status: 'failed', error: 'NOT_FOUND_OR_NOT_PENDING' });
-      continue;
-    }
-    if (po.supplier?.name === PLACEHOLDER_SUPPLIER_NAME) {
-      results.push({ id, status: 'failed', error: 'SUPPLIER_NOT_SET' });
-      continue;
-    }
-
-    const recomputed = computePurchaseOrderTotals({
-      items: po.items.map((it) => ({
-        quantity: Number(it.quantity),
-        unitPrice: Number(it.unitPrice),
-      })),
-      taxRate: Number(po.taxRate),
-      taxIncluded: po.taxIncluded,
-    });
-
-    try {
-      await unsafePrisma.purchaseOrder.update({
-        where: { id: po.id, userId: user.id }, // 防 IDOR：unsafePrisma 不自動加 userId
-        data: {
-          status: 'CONFIRMED',
-          subtotal: new Prisma.Decimal(recomputed.subtotal),
-          taxAmount: new Prisma.Decimal(recomputed.taxAmount),
-          total: new Prisma.Decimal(recomputed.total),
-        },
-      });
-      results.push({ id, status: 'confirmed', total: recomputed.total });
-    } catch (e) {
-      results.push({ id, status: 'failed', error: (e as Error).message });
+  let outcomes: Map<string, ConfirmDraftResult | null>;
+  try {
+    outcomes = await confirmDrafts({ userId: user.id, poIds: [...new Set(ids)], auditMetadata });
+  } catch (e) {
+    // 某一張寫不進去（例如金額超出欄位上限）會讓整批 rollback：退回逐張處理，其他張照常確認
+    console.error('[batch-confirm] 整批失敗，改逐張', e);
+    outcomes = new Map();
+    for (const id of new Set(ids)) {
+      outcomes.set(
+        id,
+        await confirmDraft({ userId: user.id, poId: id, auditMetadata }).catch((err) => {
+          // 不把內部錯誤（SQL、欄位名）回給瀏覽器；原始錯誤只留 server log
+          console.error('[batch-confirm]', id, err);
+          return null;
+        }),
+      );
     }
   }
+
+  const results: ItemResult[] = ids.map((id, i) => {
+    if (ids.indexOf(id) < i) return { id, status: 'failed', error: 'NOT_FOUND_OR_NOT_PENDING' }; // 同一張重複列
+    const r = outcomes.get(id);
+    if (!r) return { id, status: 'failed', error: 'INTERNAL_ERROR' };
+    return r.ok
+      ? { id, status: 'confirmed', total: r.total }
+      : { id, status: 'failed', error: batchErrorCode(r.code) };
+  });
 
   return ok({
     total: results.length,

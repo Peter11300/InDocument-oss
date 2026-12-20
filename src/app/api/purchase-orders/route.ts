@@ -76,6 +76,11 @@ export const POST = withAuth(async (req, { db, user }) => {
     return err('ZERO_TOTAL', '進貨單總額不可為 0，請確認單價與數量', 400);
   }
 
+  const { total: paidSum, accepted } = sumInitialPayments(input.initialPayments);
+  if (paidSum.gt(calc.total)) {
+    return err('OVERPAY', '付款金額超過進貨單總額', 400, { total: calc.total, attempted: paidSum.toFixed(2) });
+  }
+
   // 3. 付款條件快照：未傳則沿用廠商主檔
   const effectiveTermType = input.paymentTermType ?? supplier.paymentTermType;
   const effectiveTermDays = input.paymentTermDays ?? supplier.paymentTermDays;
@@ -126,7 +131,6 @@ export const POST = withAuth(async (req, { db, user }) => {
       include: { items: true, supplier: { select: { name: true } } },
     });
 
-    const { total: paidSum, accepted } = sumInitialPayments(input.initialPayments);
     for (const p of accepted) {
       await tx.payment.create({
         data: {
@@ -164,17 +168,15 @@ export const POST = withAuth(async (req, { db, user }) => {
       metadata: extractRequestMetadata(req),
     });
 
-    return { po, paidSum };
+    return po;
   });
 
-  const serialized = serializePoAmounts(created.po);
+  const serialized = serializePoAmounts(created);
   return ok(
     {
       ...serialized,
-      supplier: created.po.supplier,
-      paidAmount: created.paidSum.gt(0)
-        ? created.paidSum.toFixed(2)
-        : serialized.paidAmount,
+      supplier: created.supplier,
+      paidAmount: paidSum.toFixed(2),
     },
     { status: 201 },
   );

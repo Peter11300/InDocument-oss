@@ -10,6 +10,8 @@
  *  - 數字比較容差 ±$1（避免四捨五入差異把整單打 invalid）。
  */
 
+import { getTaiwanDateIso } from '../taiwan-time';
+
 export interface ValidationResult {
   ok: boolean;
   reason?: string;
@@ -60,15 +62,18 @@ export function isValidRandomCode(code: string): boolean {
 
 /**
  * 發票日期合理性：不可未來、不可早於 5 年前。
+ * 比「台灣日期」不比時刻：純日期解析後是 UTC 00:00（= 台灣 08:00），
+ * 直接跟現在比的話，台灣 08:00 前上傳當天的發票會被誤判成未來日期、信心降級。
  */
 export function isReasonableInvoiceDate(date: Date, now: Date = new Date()): ValidationResult {
   if (Number.isNaN(date.getTime())) return { ok: false, reason: 'INVALID_DATE' };
 
-  const fiveYearsAgo = new Date(now);
-  fiveYearsAgo.setFullYear(now.getFullYear() - 5);
+  const invoiceDay = date.toISOString().slice(0, 10);
+  const today = getTaiwanDateIso(now);
+  const fiveYearsAgo = `${Number(today.slice(0, 4)) - 5}${today.slice(4)}`;
 
-  if (date.getTime() > now.getTime()) return { ok: false, reason: 'FUTURE_DATE' };
-  if (date.getTime() < fiveYearsAgo.getTime()) return { ok: false, reason: 'TOO_OLD' };
+  if (invoiceDay > today) return { ok: false, reason: 'FUTURE_DATE' };
+  if (invoiceDay < fiveYearsAgo) return { ok: false, reason: 'TOO_OLD' };
   return { ok: true };
 }
 

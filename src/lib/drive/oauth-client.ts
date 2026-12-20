@@ -8,7 +8,9 @@
  * 上層用此 flag 顯示「重新連結 Drive」UI。
  */
 
-import { google, type drive_v3 } from 'googleapis';
+// 只載 Drive 子模組：從 'googleapis' 根目錄 import 會載入全部 Google API 的型別，
+// 型別檢查吃到約 1.7GB，next build 會撞上 Node 2GB 的 heap 上限。
+import { auth, drive, type drive_v3 } from 'googleapis/build/src/apis/drive';
 import { env } from '../env';
 import { prisma } from '../prisma';
 
@@ -42,7 +44,7 @@ export async function getDriveClient(userId: string): Promise<drive_v3.Drive> {
     throw new DriveNotConnectedError(userId);
   }
 
-  const oauth2 = new google.auth.OAuth2(
+  const oauth2 = new auth.OAuth2(
     env.GOOGLE_CLIENT_ID,
     env.GOOGLE_CLIENT_SECRET,
   );
@@ -67,7 +69,7 @@ export async function getDriveClient(userId: string): Promise<drive_v3.Drive> {
     });
   });
 
-  return google.drive({ version: 'v3', auth: oauth2 });
+  return drive({ version: 'v3', auth: oauth2 });
 }
 
 /**

@@ -25,13 +25,14 @@ export async function nextOrderNumber(
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
   }
 
-  const last = await tx.purchaseOrder.findFirst({
+  // 取回當天的單號後用「數字」比大小：字串排序時 999 > 1000，第 1001 張起會一直撞號
+  const sameDay = await tx.purchaseOrder.findMany({
     where: { userId, orderNumber: { startsWith: dayPrefix } },
-    orderBy: { orderNumber: 'desc' },
     select: { orderNumber: true },
   });
-  const lastSeq = last?.orderNumber
-    ? parseInt(last.orderNumber.split('-').at(-1) ?? '0', 10)
-    : 0;
+  const lastSeq = sameDay.reduce((max, { orderNumber }) => {
+    const seq = Number(orderNumber?.slice(dayPrefix.length));
+    return Number.isInteger(seq) && seq > max ? seq : max;
+  }, 0);
   return `${dayPrefix}${String(lastSeq + 1).padStart(3, '0')}`;
 }

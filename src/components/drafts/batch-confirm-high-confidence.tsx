@@ -38,17 +38,23 @@ export function BatchConfirmHighConfidence({
     setError(null);
     setDone(null);
 
-    const res = await fetch('/api/drafts/batch-confirm', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ids: highConfidenceIds }),
-    });
-    const json = await res.json();
-    if (!res.ok) {
-      setError(json.error?.message ?? '批次確認失敗');
-      return;
+    // API 一次最多 50 張
+    const total = { confirmed: 0, failed: 0 };
+    for (let i = 0; i < highConfidenceIds.length; i += 50) {
+      const res = await fetch('/api/drafts/batch-confirm', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ids: highConfidenceIds.slice(i, i + 50) }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error?.message ?? '批次確認失敗');
+        break;
+      }
+      total.confirmed += json.data?.confirmed ?? 0;
+      total.failed += json.data?.failed ?? 0;
     }
-    setDone({ confirmed: json.data?.confirmed ?? 0, failed: json.data?.failed ?? 0 });
+    setDone(total);
     startTransition(() => router.refresh());
   }
 

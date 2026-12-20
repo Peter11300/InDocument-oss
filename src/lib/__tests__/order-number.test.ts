@@ -4,8 +4,8 @@ import { nextOrderNumber } from '../po/order-number';
 function makeMockTx(lastOrderNumber: string | null) {
   return {
     purchaseOrder: {
-      findFirst: vi.fn(async () =>
-        lastOrderNumber ? { orderNumber: lastOrderNumber } : null,
+      findMany: vi.fn(async () =>
+        lastOrderNumber ? [{ orderNumber: lastOrderNumber }] : [],
       ),
     },
   } as any;
@@ -36,10 +36,10 @@ describe('nextOrderNumber', () => {
     expect(r).toBe('P-20260505-1000');
   });
 
-  it('依 user 範圍查（findFirst where 帶 userId）', async () => {
+  it('依 user 範圍查（findMany where 帶 userId）', async () => {
     const tx = makeMockTx(null);
     await nextOrderNumber(tx, 'usr_specific', '2026-05-05');
-    expect(tx.purchaseOrder.findFirst).toHaveBeenCalledWith(
+    expect(tx.purchaseOrder.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({ userId: 'usr_specific' }),
       }),
@@ -49,7 +49,7 @@ describe('nextOrderNumber', () => {
   it('依日期前綴查（startsWith）', async () => {
     const tx = makeMockTx(null);
     await nextOrderNumber(tx, 'usr_1', '2026-05-05');
-    expect(tx.purchaseOrder.findFirst).toHaveBeenCalledWith(
+    expect(tx.purchaseOrder.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
           orderNumber: { startsWith: 'P-20260505-' },
@@ -58,10 +58,9 @@ describe('nextOrderNumber', () => {
     );
   });
 
-  it('orderNumber 格式異常（非數字結尾）→ NaN（理論 bug，實際 server 不會產生）', async () => {
+  it('orderNumber 格式異常（非數字結尾）→ 略過，不可產生 NaN 單號', async () => {
     const tx = makeMockTx('P-20260505-XYZ');
     const r = await nextOrderNumber(tx, 'usr_1', '2026-05-05');
-    // parseInt('XYZ') = NaN → 'NaN'。記錄為已知行為；server 不該寫進壞 orderNumber
-    expect(r).toBe('P-20260505-NaN');
+    expect(r).toBe('P-20260505-001');
   });
 });

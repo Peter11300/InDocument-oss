@@ -98,17 +98,18 @@ export default async function EditPurchaseOrderPage({
               orderNumber: po.orderNumber,
               orderDate: po.orderDate.toISOString().slice(0, 10),
               dueDate: po.dueDate.toISOString().slice(0, 10),
+              dueDateManual: po.dueDateManual,
               invoiceNumber: po.externalId,
               supplierName: po.supplier.name,
               notes: po.notes,
-              taxRate: po.taxRate.toFixed(4),
+              taxRate: po.taxRate.toString(), // '0'／'0.05'，要與稅別選單的值一致
               taxIncluded: po.taxIncluded,
               paymentTermType: po.paymentTermType,
               paymentTermDays: po.paymentTermDays,
               items: po.items.map((it) => ({
                 itemCode: it.itemCode ?? '',
                 itemName: it.itemName,
-                unit: it.unit,
+                unit: it.unit || '式', // 舊的辨識草稿單位是空的，原樣送回會存不了
                 quantity: it.quantity.toString(),
                 unitPrice: it.unitPrice.toString(),
               })),

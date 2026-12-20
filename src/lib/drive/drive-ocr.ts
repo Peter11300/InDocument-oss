@@ -13,7 +13,7 @@
  * - 手寫繁中：30-40%（不夠時升級 D/E/F 方案）
  */
 
-import type { drive_v3 } from 'googleapis';
+import type { drive_v3 } from 'googleapis/build/src/apis/drive';
 
 export type DriveOcrResult = {
   rawText: string;

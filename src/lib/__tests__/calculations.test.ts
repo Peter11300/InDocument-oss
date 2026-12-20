@@ -53,8 +53,23 @@ describe('calculatePurchaseOrder', () => {
       });
       expect(r.itemAmounts[0]).toBe('33.30');
       expect(r.subtotal).toBe('33.30');
-      expect(r.taxAmount).toBe('1.67'); // 33.30 * 0.05 = 1.665 → 1.67
-      expect(r.total).toBe('34.97');
+      expect(r.taxAmount).toBe('2.00'); // 33.30 * 0.05 = 1.665 → 2（稅額到元）
+      expect(r.total).toBe('35.30');
+    });
+
+    it.each([
+      ['1234', '62.00', '1296.00'], // 61.70 → 62，與發票一致
+      ['1010', '51.00', '1061.00'], // 50.50 → 51，剛好一半要進位
+      ['1009', '50.00', '1059.00'], // 50.45 → 50
+      ['9', '0.00', '9.00'], // 0.45 → 0
+    ])('稅額四捨五入到元（營業稅法第 14 條）：未稅 %s → 稅 %s、總計 %s', (price, tax, total) => {
+      const r = calculatePurchaseOrder({ items: [{ quantity: 1, unitPrice: price }], taxRate: '0.05', taxIncluded: false });
+      expect([r.taxAmount, r.total]).toEqual([tax, total]);
+    });
+
+    it('稅額用整張合計算，不逐項進位', () => {
+      const items = Array.from({ length: 10 }, () => ({ quantity: 1, unitPrice: 9 })); // 逐項會是 0
+      expect(calculatePurchaseOrder({ items, taxRate: '0.05', taxIncluded: false }).taxAmount).toBe('5.00'); // 90 * 5% = 4.5 → 5
     });
 
     it('Decimal 精度：避免 0.1 + 0.2 浮點誤差', () => {
@@ -80,6 +95,15 @@ describe('calculatePurchaseOrder', () => {
       expect(r.subtotal).toBe('1000.00');
       expect(r.taxAmount).toBe('50.00');
       expect(r.total).toBe('1050.00');
+    });
+
+    it.each([
+      ['280', '267.00', '13.00'], // 280 / 1.05 * 0.05 = 13.33 → 13
+      ['1000', '952.00', '48.00'], // 47.62 → 48
+      ['10.5', '9.50', '1.00'], // 剛好 0.5 → 1
+    ])('反推的稅額也到元，總額不變：%s', (gross, subtotal, tax) => {
+      const r = calculatePurchaseOrder({ items: [{ quantity: 1, unitPrice: gross }], taxRate: '0.05', taxIncluded: true });
+      expect([r.subtotal, r.taxAmount, Number(r.total)]).toEqual([subtotal, tax, Number(gross)]);
     });
 
     it('多筆含稅合計反推', () => {
@@ -129,8 +153,8 @@ describe('calculatePurchaseOrder', () => {
         items: [{ quantity: '1', unitPrice: '1050' }],
         taxRate: '0.05',
       });
-      // 視為未稅 1050 + 5% = 1102.50
-      expect(r.total).toBe('1102.50');
+      // 視為未稅 1050 + 5%：稅 52.5 → 53（稅額到元）
+      expect(r.total).toBe('1103.00');
     });
 
     it('空 items 陣列', () => {

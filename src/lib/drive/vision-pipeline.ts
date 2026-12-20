@@ -27,7 +27,8 @@ import {
   checkItemsSum,
   computeFinalConfidence,
 } from '../extract/validators';
-import type { GeminiResult } from '../extract/parse-result';
+import { sanitizeGeminiResult, type GeminiResult } from '../extract/parse-result';
+import { normalizeOcrDate } from '../extract/ocr-date';
 
 /** 適配後可塞回 sync.ts 既有 GeminiResult 形狀 */
 export interface VisionExtractSuccess {
@@ -80,7 +81,7 @@ export async function tryVisionExtract(
     };
   }
 
-  const r = out.result;
+  const r = { ...out.result, invoiceDate: normalizeOcrDate(out.result.invoiceDate) };
 
   // 文件類型判斷：UNREADABLE / OTHER 直接 fallback
   if (r.documentType === 'UNREADABLE' || r.documentType === 'OTHER') {
@@ -116,7 +117,8 @@ export async function tryVisionExtract(
   const taxIdValid = r.sellerTaxId ? isValidTaiwanTaxId(r.sellerTaxId) : true;
   const invoiceNumberValid = r.invoiceNumber ? isValidInvoiceNumber(r.invoiceNumber) : true;
   const randomCodeValid = r.randomCode ? isValidRandomCode(r.randomCode) : true;
-  const dateOk = r.invoiceDate ? isReasonableInvoiceDate(new Date(r.invoiceDate)).ok : true;
+  // 沒有日期時進貨日會用今天代替，到期日可能差一個月：不可當成「高信任」讓使用者一鍵確認
+  const dateOk = r.invoiceDate ? isReasonableInvoiceDate(new Date(r.invoiceDate)).ok : false;
   const sumOk = checkTotalSum(r.subtotal ?? null, r.taxAmount ?? null, r.totalAmount ?? null).ok;
   const itemsSumOk = checkItemsSum(r.items, r.subtotal ?? null).ok;
 
@@ -147,7 +149,7 @@ export async function tryVisionExtract(
     source: 'vision',
     // 用 final.level（已合議 Gemini + 規則）填 GeminiResult.confidence，
     // 下游邏輯看到的是最終 confidence 不是 Gemini 自評
-    geminiResult: adaptToGeminiResult(r, final.level),
+    geminiResult: sanitizeGeminiResult(adaptToGeminiResult(r, final.level)),
     einvoiceFields: {
       invoiceNumber: r.invoiceNumber ?? null,
       invoiceDate: r.invoiceDate ? new Date(r.invoiceDate) : null,
@@ -180,6 +182,7 @@ function adaptToGeminiResult(
       unit: '',
       quantity: it.quantity,
       unitPrice: it.unitPrice,
+      amount: it.amount,
     })),
     subtotal: r.subtotal ?? null,
     taxAmount: r.taxAmount ?? null,

@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import { auth } from '@/lib/auth';
 import { Nav } from '@/components/nav';
+import { AUTO_DRAFT_SOURCES } from '@/lib/po/draft-sources';
 import { Providers } from '@/components/providers';
 import { MobileTabBar } from '@/components/mobile-tab-bar';
 import { TweaksPanel } from '@/components/tweaks-panel';
@@ -17,7 +18,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     where: {
       userId: session.user.id,
       status: 'PENDING_REVIEW',
-      sourceType: { in: ['DRIVE_AUTO', 'OCR'] },
+      sourceType: { in: AUTO_DRAFT_SOURCES },
       discardedAt: null,
     },
   });

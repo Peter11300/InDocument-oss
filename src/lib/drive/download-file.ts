@@ -4,7 +4,7 @@
  * `alt=media` 直接拿原始檔案內容，搭 responseType arraybuffer 取 Buffer。
  */
 
-import type { drive_v3 } from 'googleapis';
+import type { drive_v3 } from 'googleapis/build/src/apis/drive';
 
 export async function downloadFile(
   drive: drive_v3.Drive,

@@ -89,7 +89,7 @@ describe('POST /api/suppliers', () => {
     expect(res.body.error.code).toBe('VALIDATION_ERROR');
   });
 
-  it('同 user 重複 name → DB unique 衝突 (500/INTERNAL_ERROR)', async () => {
+  it('同 user 重複 name → 409 DUPLICATE（使用者能處理，不是伺服器錯誤）', async () => {
     const user = await createUser();
     await createSupplier(user.id, { name: '同名廠商' });
 
@@ -98,7 +98,7 @@ describe('POST /api/suppliers', () => {
       body: { name: '同名廠商', paymentTermType: 'CASH', paymentTermDays: 0 },
     });
 
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(409);
   });
 });
 

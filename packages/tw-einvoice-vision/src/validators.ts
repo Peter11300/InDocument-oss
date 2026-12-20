@@ -40,15 +40,23 @@ export function isValidRandomCode(code: string): boolean {
   return /^\d{4}$/.test(code);
 }
 
-/** Invoice date sanity check: not in the future and not older than 5 years. */
+const taiwanDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' });
+
+/**
+ * Invoice date sanity check: not in the future and not older than 5 years.
+ *
+ * Compares calendar days in Taiwan, not instants: a bare date parses as 00:00 UTC (08:00 in Taiwan),
+ * so comparing against `now` rejected invoices issued today whenever it was before 08:00 in Taiwan.
+ */
 export function isReasonableInvoiceDate(date: Date, now: Date = new Date()): ValidationResult {
   if (Number.isNaN(date.getTime())) return { ok: false, reason: 'INVALID_DATE' };
 
-  const fiveYearsAgo = new Date(now);
-  fiveYearsAgo.setFullYear(now.getFullYear() - 5);
+  const invoiceDay = date.toISOString().slice(0, 10);
+  const today = taiwanDay.format(now);
+  const fiveYearsAgo = `${Number(today.slice(0, 4)) - 5}${today.slice(4)}`;
 
-  if (date.getTime() > now.getTime()) return { ok: false, reason: 'FUTURE_DATE' };
-  if (date.getTime() < fiveYearsAgo.getTime()) return { ok: false, reason: 'TOO_OLD' };
+  if (invoiceDay > today) return { ok: false, reason: 'FUTURE_DATE' };
+  if (invoiceDay < fiveYearsAgo) return { ok: false, reason: 'TOO_OLD' };
   return { ok: true };
 }
 

@@ -55,7 +55,12 @@
 | Cloudflare API token 自動化更新 DNS | 未來可寫 IaC 管理 DNS |
 | Google OAuth redirect URI 自動化 | 目前手動加 |
 | Drive sync 多 user 並行（目前序列跑） | 進入第二位老闆時改 promise pool |
-| Drive sync 失敗重試 | 目前單次失敗寫 `DriveFile.status='failed'`，無自動重試 |
+| Drive sync 失敗重試沒有上限 | 每次重試會更新 `processedAt`，7 天期限永遠不到；加 `attempts` 欄位 |
+| 作廢與刪除付款沒有畫面入口（只有 API），使用手冊卻寫了作廢流程 | 明細頁加按鈕 |
+| 手動建單的發票號碼（`externalId`）與辨識的（`invoiceNumber`）是兩欄，同一張發票各建一次擋不住 | 合併成一欄並搬資料 |
+| 折扣列（負單價）能辨識進草稿，但編輯頁存不了 | 決定折讓的表示方式後放寬 `decimalString` |
+| AI 服務中斷期間的照片不會自動重新辨識 | 已存成金額 0 的待確認單據，要人工補填；可加「重新辨識」按鈕 |
+| API 路由忘了包 `withAuth` 就等於公開 | middleware 對 `/api/*` 放行；可加測試掃描所有路由，確認有 `withAuth` 或在公開名單內 |
 | 30 天後自動 hard delete discarded DRAFT + 清 MinIO | 排程 cron job（目前 soft delete 但沒 GC） |
 | Drive sync 結果 webhook / 通知 | 目前需要 user 進 `/inbox/drafts` 才看得到，可加 LINE / email 提醒 |
 | 字體本地化（Noto Sans TC self-host） | 目前載 Google Fonts CDN；自架可去除外部依賴 + 加密保護 |

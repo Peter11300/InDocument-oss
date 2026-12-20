@@ -1,16 +1,16 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useRef } from 'react';
 import Decimal from 'decimal.js';
 import { Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Icon, type IconName } from '@/components/ui/icon';
 import { formatTWD, t } from '@/lib/i18n/zh-TW';
-import { isoDate } from '@/lib/po/auto-due-date';
 import { inferPaymentMethod } from '@/lib/po/payment-methods';
 import { cn } from '@/lib/utils';
 import type { PayableItem } from './payable-dashboard';
+import { getTaiwanDateIso } from '@/lib/taiwan-time';
 
 interface MethodTile {
   value: string;
@@ -37,7 +37,8 @@ export function PaymentModal({
   onSuccess: () => void;
 }) {
   const [amount, setAmount] = useState(purchaseOrder.remaining);
-  const [paidAt, setPaidAt] = useState(() => isoDate(new Date()));
+  const request = useRef<{ content: string; id: string } | null>(null);
+  const [paidAt, setPaidAt] = useState(() => getTaiwanDateIso());
   const [paymentMethod, setPaymentMethod] = useState(
     inferPaymentMethod(purchaseOrder.paymentTermType ?? null),
   );
@@ -71,7 +72,10 @@ export function PaymentModal({
     setSubmitting(true);
     setError(null);
 
-    const clientRequestId = crypto.randomUUID();
+    // 同樣內容重送要用同一個 id：斷線時伺服器可能已經記帳，換新 id 再按一次就會記兩筆
+    const content = JSON.stringify([amount, paidAt, paymentMethod, notes]);
+    if (request.current?.content !== content) request.current = { content, id: crypto.randomUUID() };
+    const clientRequestId = request.current.id;
 
     try {
       const res = await fetch('/api/payments', {

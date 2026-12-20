@@ -7,6 +7,8 @@ import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { PurchaseOrdersView, type PurchaseOrderRow } from '@/components/purchase-orders-view';
 import { calculatePaymentStatus } from '@/lib/payable';
+import { itemCounts } from '@/lib/po/counts';
+import { getTaiwanMonthDateIso } from '@/lib/taiwan-time';
 import { t } from '@/lib/i18n/zh-TW';
 
 export const dynamic = 'force-dynamic';
@@ -26,24 +28,32 @@ export default async function PurchaseOrdersPage({
       : undefined;
 
   const db = createScopedPrisma(session.user.id);
-  const orders = await db.purchaseOrder.findMany({
-    where: { voidedAt: null, discardedAt: null },
-    include: {
-      supplier: { select: { name: true } },
-      _count: { select: { items: true } },
-    },
-    orderBy: { orderDate: 'desc' },
-    take: 200,
-  });
+  const now = new Date();
+  const live = { voidedAt: null, discardedAt: null };
+  const [orders, monthCount] = await Promise.all([
+    db.purchaseOrder.findMany({
+      where: live,
+      include: { supplier: { select: { name: true } } },
+      orderBy: { orderDate: 'desc' },
+      take: 200,
+    }),
+    // 另外數：上面只取最近 200 張，本月超過 200 張時用它數會少算；月份以台灣時間為準
+    db.purchaseOrder.count({
+      where: {
+        ...live,
+        orderDate: { gte: new Date(getTaiwanMonthDateIso(now)), lt: new Date(getTaiwanMonthDateIso(now, 1)) },
+      },
+    }),
+  ]);
 
-  const today = new Date();
+  const counts = await itemCounts(orders.map((po) => po.id));
   const rows: PurchaseOrderRow[] = orders.map((po) => ({
     id: po.id,
     orderNumber: po.orderNumber,
     orderDate: po.orderDate.toISOString(),
     dueDate: po.dueDate.toISOString(),
     supplierName: po.supplier.name,
-    itemCount: po._count.items,
+    itemCount: counts.get(po.id) ?? 0,
     total: po.total.toString(),
     paidAmount: po.paidAmount.toString(),
     status: po.status as 'DRAFT' | 'PENDING_REVIEW' | 'CONFIRMED' | 'VOIDED',
@@ -52,20 +62,15 @@ export default async function PurchaseOrdersPage({
       paidAmount: po.paidAmount.toString(),
       total: po.total.toString(),
       dueDate: po.dueDate,
-      today,
+      today: now,
     }),
   }));
-
-  const monthOrders = rows.filter((r) => {
-    const d = new Date(r.orderDate);
-    return d.getFullYear() === today.getFullYear() && d.getMonth() === today.getMonth();
-  });
 
   return (
     <>
       <TopBar
         title={t.purchaseOrders.title}
-        sub={`本月 ${monthOrders.length} 張`}
+        sub={`本月 ${monthCount} 張`}
         action={
           <Link href="/purchase-orders/new">
             <Button size="sm">

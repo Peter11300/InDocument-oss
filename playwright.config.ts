@@ -13,7 +13,10 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   retries: 0,
-  timeout: 30_000,
+  // E2E 跑在 next dev：每一頁第一次打開都要現場編譯，CI 慢的時候超過預設的 5 秒，
+  // 網址還沒換就被判失敗。頁面真的壞掉時仍會失敗，只是晚一點
+  timeout: 60_000,
+  expect: { timeout: 15_000 },
 
   use: {
     baseURL: process.env.E2E_BASE_URL ?? `http://localhost:${process.env.E2E_PORT ?? 3010}`,

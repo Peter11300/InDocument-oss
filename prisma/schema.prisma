@@ -184,10 +184,12 @@ model PurchaseOrder {
   userId     String
   supplierId String
 
-  orderNumber String?
-  orderDate   DateTime            @db.Date
-  dueDate     DateTime            @db.Date
-  status      PurchaseOrderStatus @default(DRAFT)
+  orderNumber   String?
+  orderDate     DateTime            @db.Date
+  dueDate       DateTime            @db.Date
+  // 使用者手動改過到期日 → 確認草稿時保留；false 時依付款條件重算（src/lib/po/confirm-draft.ts）
+  dueDateManual Boolean             @default(false)
+  status        PurchaseOrderStatus @default(DRAFT)
 
   // Phase 2 hook：來源追蹤
   sourceType PurchaseOrderSource @default(MANUAL)
@@ -238,12 +240,11 @@ model PurchaseOrder {
   payments    Payment[]
   attachments Attachment[]
 
-  @@unique([userId, externalId])
-  // 同 user 進貨單號不可重複（PG 預設允許多個 NULL）
+  // ⚠️ 另有三個「部分索引」只寫在 migration，不可加回這裡：Prisma 5 寫不出 WHERE，加了反而會 drift、想重建完整索引
+  //   - UNIQUE (userId, externalId)、UNIQUE (userId, invoiceNumber)：作廢／捨棄的單不佔發票號碼（20261220000000）
+  //   - (userId, dueDate) 只含未付清的單：應付帳款與儀表板（20261220010000）
+  // 同 user 進貨單號不可重複（PG 預設允許多個 NULL）；資料庫裡用 text_pattern_ops 讓前綴搜尋走索引
   @@unique([userId, orderNumber])
-  // 電子發票號碼同 user 不可重複（PG 預設允許多個 NULL，所以手動 / 非電子發票 row 不衝突）
-  @@unique([userId, invoiceNumber])
-  @@index([userId, dueDate])
   @@index([userId, dueDate, status])
   @@index([userId, supplierId])
   @@index([userId, orderDate])

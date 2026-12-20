@@ -1,12 +1,9 @@
 import { z } from 'zod';
-
-const decimalString = z
-  .string()
-  .regex(/^\d+(\.\d{1,2})?$/, '金額必須為非負數，最多 2 位小數');
+import { decimalString, isoDateString, requiredName } from './common';
 
 const decimalQty = z
   .string()
-  .regex(/^\d+(\.\d{1,3})?$/, '數量必須為非負數，最多 3 位小數');
+  .regex(/^\d{1,11}(\.\d{1,3})?$/, '數量必須為非負數，最多 3 位小數');
 
 export const paymentTermTypeEnum = z.enum([
   'CASH',
@@ -20,7 +17,7 @@ const paymentTermDaysSchema = z.number().int().min(0).max(365);
 
 export const itemInputSchema = z.object({
   itemCode: z.string().max(50).optional(),
-  itemName: z.string().min(1).max(100),
+  itemName: requiredName(100),
   unit: z.string().min(1).max(20),
   quantity: decimalQty,
   unitPrice: decimalString,
@@ -29,7 +26,7 @@ export const itemInputSchema = z.object({
 
 export const initialPaymentSchema = z.object({
   amount: decimalString,
-  paidAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  paidAt: isoDateString,
   paymentMethod: z.string().max(50).optional(),
   notes: z.string().max(500).optional(),
   clientRequestId: z.string().min(8).max(128),
@@ -40,9 +37,9 @@ export type InitialPaymentInput = z.infer<typeof initialPaymentSchema>;
 export const createPurchaseOrderSchema = z
   .object({
     supplierId: z.string().cuid().optional(),
-    supplierName: z.string().min(1).max(100).optional(),
-    orderDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式 YYYY-MM-DD'),
-    dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    supplierName: requiredName(100).optional(),
+    orderDate: isoDateString,
+    dueDate: isoDateString.optional(),
     invoiceNumber: z.string().max(50).optional(),
     taxRate: z.string().regex(/^0(\.\d{1,4})?$/).default('0.05'),
     taxIncluded: z.boolean().default(false),
@@ -77,11 +74,13 @@ export type VoidPurchaseOrderInput = z.infer<typeof voidPurchaseOrderSchema>;
  */
 export const updatePurchaseOrderSchema = z.object({
   notes: z.string().max(1000).optional(),
-  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  dueDate: isoDateString.optional(),
+  /** 表單明講到期日是否為手動設定（取消「自動」= true）；沒送時，改了 dueDate 就視為手動 */
+  dueDateManual: z.boolean().optional(),
   invoiceNumber: z.string().max(50).nullable().optional(),
   supplierId: z.string().cuid().optional(),
-  supplierName: z.string().min(1).max(100).optional(),
-  orderDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  supplierName: requiredName(100).optional(),
+  orderDate: isoDateString.optional(),
   taxRate: z.string().regex(/^0(\.\d{1,4})?$/).optional(),
   taxIncluded: z.boolean().optional(),
   items: z.array(itemInputSchema).min(1).optional(),

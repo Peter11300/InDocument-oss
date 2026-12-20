@@ -137,3 +137,21 @@ describe('computeAutoDueDate', () => {
     });
   });
 });
+
+// 從已移除的 payable.calculateDueDate 測試搬來的邊界案例（到期日規則只剩 auto-due-date 一份）
+describe('computeAutoDueDate EOM 邊界（原 payable.test）', () => {
+  it.each([
+    ['2026-04-15', 30, '2026-05-30'], // 4 月底 30 號
+    ['2025-02-10', 30, '2025-03-30'], // 平年 2/28
+    ['2024-02-10', 30, '2024-03-30'], // 閏年 2/29
+    ['2026-12-05', 30, '2027-01-30'], // 跨年
+    ['2026-04-15', 0, '2026-04-30'], // 0 天 = 月底
+  ])('%s EOM+%i → %s', (order, days, expected) => {
+    const r = computeAutoDueDate({
+      orderDate: fromIsoDate(order),
+      paymentTermType: 'EOM_NET_DAYS',
+      paymentTermDays: days,
+    });
+    expect(isoDate(r!)).toBe(expected);
+  });
+});

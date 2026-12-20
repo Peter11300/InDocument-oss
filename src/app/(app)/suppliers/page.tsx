@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import { auth } from '@/lib/auth';
 import { createScopedPrisma } from '@/lib/scoped-prisma';
+import { orderCountsBySupplier } from '@/lib/po/counts';
 import { TopBar } from '@/components/ui/topbar';
 import { SuppliersView } from '@/components/suppliers-view';
 
@@ -11,12 +12,10 @@ export default async function SuppliersPage() {
   if (!session?.user?.id) redirect('/login');
 
   const db = createScopedPrisma(session.user.id);
-  const suppliers = await db.supplier.findMany({
-    orderBy: { name: 'asc' },
-    include: {
-      _count: { select: { purchaseOrders: true } },
-    },
-  });
+  const [suppliers, orderCounts] = await Promise.all([
+    db.supplier.findMany({ orderBy: { name: 'asc' } }),
+    orderCountsBySupplier(session.user.id),
+  ]);
 
   return (
     <>
@@ -32,7 +31,7 @@ export default async function SuppliersPage() {
             paymentTermType: s.paymentTermType,
             paymentTermDays: s.paymentTermDays,
             notes: s.notes,
-            orderCount: s._count.purchaseOrders,
+            orderCount: orderCounts.get(s.id) ?? 0,
             // v1.4
             address: s.address,
             email: s.email,

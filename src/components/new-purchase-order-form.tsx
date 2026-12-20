@@ -20,6 +20,8 @@ import { useToast } from '@/components/ui/toast';
 import { t } from '@/lib/i18n/zh-TW';
 import type { PaymentTermOverride } from '@/components/po/basic-info-card';
 import type { PaymentTermTypeInput } from '@/lib/schemas/purchase-order';
+import { getTaiwanDateIso } from '@/lib/taiwan-time';
+import { numericInput } from '@/lib/calculations';
 
 const DRAFT_KEY = 'indocument:new-po:v1';
 
@@ -42,7 +44,7 @@ export function NewPurchaseOrderForm({ suppliers }: { suppliers: PoSupplierLite[
   const router = useRouter();
   const toast = useToast();
   const [supplierName, setSupplierName] = useState('');
-  const [orderDate, setOrderDate] = useState(isoDate(new Date()));
+  const [orderDate, setOrderDate] = useState(getTaiwanDateIso());
   const [dueDate, setDueDate] = useState('');
   const [dueDateAuto, setDueDateAuto] = useState(true);
   const [invoiceNumber, setInvoiceNumber] = useState('');
@@ -130,7 +132,7 @@ export function NewPurchaseOrderForm({ suppliers }: { suppliers: PoSupplierLite[
       (it) => it.itemName.trim() && parseFloat(it.unitPrice || '0') > 0,
     );
     return computePurchaseOrderTotals({
-      items: validItems.map((it) => ({ quantity: it.quantity, unitPrice: it.unitPrice })),
+      items: validItems.map((it) => ({ quantity: numericInput(it.quantity), unitPrice: numericInput(it.unitPrice) })),
       taxRate,
       taxIncluded,
     });
