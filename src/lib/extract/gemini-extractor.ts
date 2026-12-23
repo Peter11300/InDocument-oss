@@ -1,5 +1,5 @@
 /**
- * Gemini 2.0 Flash 結構化抽取：把 Drive OCR 純文字 → 進貨單欄位 JSON。
+ * Gemini 結構化抽取：把 Drive OCR 純文字 → 進貨單欄位 JSON。
  *
  * 用 responseSchema 強制 structured output（Gemini 1.5+ 支援，免費 tier OK）。
  * timeout 30s + 1 retry，retry 間隔 2s。
@@ -11,7 +11,13 @@ import { GoogleGenerativeAI, SchemaType } from '@google/generative-ai';
 import { env } from '../env';
 import { SYSTEM_PROMPT, buildUserPrompt, RESPONSE_SCHEMA } from './prompts';
 import { GeminiResultSchema, sanitizeGeminiResult, type GeminiResult } from './parse-result';
-import { isGeminiQuotaError, isRetryable, stripJsonWrapper, withTimeout } from './gemini-utils';
+import {
+  generationConfigFor,
+  isGeminiQuotaError,
+  isRetryable,
+  stripJsonWrapper,
+  withTimeout,
+} from './gemini-utils';
 import {
   reserveGeminiBudget,
   recordGeminiTokens,
@@ -66,15 +72,11 @@ export async function extractStructured({
   const model = getClient().getGenerativeModel({
     model: env.EXTRACTOR_MODEL,
     systemInstruction: SYSTEM_PROMPT,
+    // SchemaType import 自 SDK，schema 結構需轉成 SDK 格式
     generationConfig: {
-      responseMimeType: 'application/json',
-      // SchemaType import 自 SDK，schema 結構需轉成 SDK 格式
+      ...generationConfigFor(env.EXTRACTOR_MODEL),
       responseSchema: toGeminiSchema(RESPONSE_SCHEMA),
-      temperature: 0.1,
-      // 關閉 thinking 避免 2.5-flash 消耗大量隱性思考 token，並限制輸出上限 2048 控管成本
-      maxOutputTokens: 2048,
-      thinkingConfig: { thinkingBudget: 0 },
-    } as any,
+    },
   });
 
   const userPrompt = buildUserPrompt(rawText);
@@ -96,7 +98,7 @@ export async function extractStructured({
         tokensOut: usage?.candidatesTokenCount,
       });
 
-      // Gemini 2.5-flash 即使設 responseMimeType=application/json 仍可能加 markdown wrap，
+      // Gemini 即使設 responseMimeType=application/json 仍可能加 markdown wrap，
       // 也偶爾在 JSON 前後加 thinking prefix。剝乾淨後再 parse。
       const cleaned = stripJsonWrapper(responseText);
 
@@ -133,6 +135,8 @@ export async function extractStructured({
     } catch (err) {
       if (err instanceof GeminiBudgetExceededError) throw err;
       if (isGeminiQuotaError(err)) {
+        // 畫面只說額度用完，真正的原因（餘額用完、專案沒驗證、金鑰停用）要看這行
+        console.error('[gemini] Google 拒絕辨識', (err as Error).message);
         tripGeminiUpstreamCooldown(60_000);
         throw new GeminiBudgetExceededError(
           'upstream_quota',
@@ -141,7 +145,7 @@ export async function extractStructured({
       }
       lastError = err;
       if (attempt < MAX_ATTEMPTS - 1 && isRetryable(err)) {
-        // 僅針對暫時性 5xx / timeout 重試 1 次，絕不對 429 額度錯誤重試
+        // 僅針對暫時性 5xx / timeout 重試 1 次，絕不對 402／403／429 重試
         await new Promise((r) => setTimeout(r, 2000 * Math.pow(2, attempt)));
         continue;
       }

@@ -6,15 +6,25 @@ import { maskRawText } from '../../extract/parse-result';
 import { computeFinalConfidence, isValidTaiwanTaxId } from '../../extract/validators';
 import { fuzzyMatchSupplier, validate } from '../../extract/validate';
 
-describe('Gemini 錯誤分類（舊 bug：SDK 把 status 藏在 message；429 重試燒額度）', () => {
+describe('Gemini 錯誤分類（舊 bug：SDK 把 status 藏在 message；429 重試燒額度；402 被當成照片壞掉）', () => {
   const noise = fc.string({ maxLength: 40 });
   it('額度錯誤一律不重試，不管訊息裡還混了什麼字', () => {
-    const quota = fc.constantFrom('[429 Too Many Requests] ', 'RESOURCE_EXHAUSTED', 'exceeded your current quota', '429 Too Many Requests');
+    const quota = fc.constantFrom('[429 Too Many Requests] ', 'RESOURCE_EXHAUSTED', 'exceeded your current quota', '429 Too Many Requests',
+      '[402 Payment Required] Your prepayment credits are depleted.', '[403 Forbidden] PERMISSION_DENIED');
     fc.assert(
       fc.property(noise, quota, fc.constantFrom('', 'timeout', '[503 Service Unavailable]', 'overloaded'), (a, q, b) => {
         const e = new Error(`${a}${q}${b}`);
         expect(isGeminiQuotaError(e)).toBe(true);
         expect(isRetryable(e)).toBe(false);
+      }),
+    );
+  });
+  it('402／403／429 是帳號或金鑰的問題，不是照片的問題；其他狀態碼不算', () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 400, max: 599 }), (status) => {
+        const account = [402, 403, 429].includes(status);
+        expect(isGeminiQuotaError(Object.assign(new Error('x'), { status }))).toBe(account);
+        expect(isGeminiQuotaError(new Error(`[GoogleGenerativeAI Error]: [${status} X] y`))).toBe(account);
       }),
     );
   });

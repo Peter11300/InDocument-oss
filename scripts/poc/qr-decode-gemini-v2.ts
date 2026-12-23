@@ -103,15 +103,13 @@ async function main() {
 
   const client = new GoogleGenerativeAI(apiKey);
   const model = client.getGenerativeModel({
-    model: process.env.EXTRACTOR_MODEL || 'gemini-2.5-flash',
+    model: process.env.EXTRACTOR_MODEL || 'gemini-3.5-flash-lite',
     systemInstruction: SYSTEM_PROMPT,
     generationConfig: {
       responseMimeType: 'application/json',
-      responseSchema: SCHEMA,
-      temperature: 0.1,
+      responseSchema: SCHEMA as any,
       maxOutputTokens: 8192,
-      thinkingConfig: { thinkingBudget: 0 },
-    } as any,
+    },
   });
 
   const t0 = Date.now();

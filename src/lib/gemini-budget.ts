@@ -3,8 +3,8 @@
  *
  * 所有對 `model.generateContent()` 的呼叫都必須在發出前經過 `reserveGeminiBudget()`：
  *   1. 緊急開關（GEMINI_BUDGET_ENABLED=false → 立即凍結全站呼叫）
- *   2. 上游 429 / RESOURCE_EXHAUSTED 自動冷卻熔斷（Google 免費額度觸頂立即停火，絕不重試）
- *   3. 全站每分鐘突發限流（GEMINI_GLOBAL_RPM_LIMIT，預設 8 次／分，低於 Free Tier ~10 RPM）
+ *   2. 上游 402 / 403 / 429 自動冷卻熔斷（餘額或額度用完、金鑰或專案被擋，立即停火，絕不重試）
+ *   3. 全站每分鐘突發限流（GEMINI_GLOBAL_RPM_LIMIT，預設 8 次／分，低於免費方案上限）
  *   4. PostgreSQL 原子預扣（單一 transaction，呼叫前就 commit）：
  *      - 全站每月硬上限（GEMINI_GLOBAL_MONTHLY_LIMIT，預設 3000 次／月）
  *      - 全站每日硬上限（GEMINI_GLOBAL_DAILY_LIMIT，預設 200 次／日，壓在 Free Tier RPD 內）
@@ -72,7 +72,7 @@ const DEFAULT_USER_DAILY_LIMIT = 20;
 const DEFAULT_GLOBAL_DAILY_LIMIT = 200;
 const DEFAULT_GLOBAL_MONTHLY_LIMIT = 3000;
 
-/** 上游 Google 429/RESOURCE_EXHAUSTED 觸發時的全站冷卻截止時間 (epoch ms) */
+/** 上游 Google 402／403／429 觸發時的全站冷卻截止時間 (epoch ms) */
 let _upstreamCooldownUntil = 0;
 
 export function tripGeminiUpstreamCooldown(durationMs = 60_000): void {

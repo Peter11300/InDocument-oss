@@ -72,12 +72,12 @@
 | 保護層 | 機制 | 預設值 | 說明 |
 |---|---|---|---|
 | 1 | 緊急總開關 | `GEMINI_BUDGET_ENABLED=true` | 改為 `false` 立即凍結全站 AI 呼叫，手動建單不受影響 |
-| 2 | 上游 429 熔斷 | 自動 60s 冷卻 | 收到 Google `429` / `RESOURCE_EXHAUSTED` **絕不重試**，立即停火並中止當輪排程 |
+| 2 | 上游熔斷 | 自動 60s 冷卻 | 收到 Google `429`（額度用完）、`402`（預付餘額用完）、`403`（金鑰或專案被擋）**絕不重試**，立即停火並中止當輪排程 |
 | 3 | 全站 RPM 節流 | `GEMINI_GLOBAL_RPM_LIMIT=8` | 低於 Free Tier 速率限制，防止短時間突發併發 |
 | 4 | 全站每日上限 | `GEMINI_GLOBAL_DAILY_LIMIT=200` | PostgreSQL 單一 transaction 原子預扣（台灣時間 00:00 重置） |
 | 5 | 全站每月上限 | `GEMINI_GLOBAL_MONTHLY_LIMIT=3000` | 跨日硬天花板，防異常長期消耗 |
 | 6 | 單戶每日上限 | `OCR_DAILY_LIMIT_PER_USER=20` | 避免單一帳號耗盡全站共享額度 |
-| 7 | Fail-Closed & 節流 | `thinkingBudget: 0` / `maxOutputTokens: 2048` | 額度表異常即拒發外部呼叫；預扣不因刪單或失敗退還；記錄真實 `tokensIn/Out` |
+| 7 | Fail-Closed & 節流 | `thinkingLevel: 'minimal'` / `maxOutputTokens: 2048` | 額度表異常即拒發外部呼叫；預扣不因刪單或失敗退還；記錄真實 `tokensIn/Out` |
 
 > **零費用建議**：在 [Google AI Studio](https://aistudio.google.com/apikey) 建立未綁定 Cloud Billing 信用卡的 Free Tier API Key，即可在 Google 端與系統端雙重鎖死 `$0` 上限。
 
@@ -146,7 +146,7 @@ curl -sS https://<your-domain>/api/health
 | `DEMO_AUTH_ENABLED` | 否 | `false` | 免 OAuth 體驗模式（僅限本機評估） |
 | `MINIO_ENDPOINT` / `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` | 條件 | — | S3 相容物件儲存（收據圖片與附件用） |
 | `GEMINI_API_KEY` | 否 | — | 填入後啟用「拍照／上傳收據辨識」 |
-| `EXTRACTOR_MODEL` | 否 | `gemini-2.5-flash` | Gemini 模型名稱 |
+| `EXTRACTOR_MODEL` | 否 | `gemini-3.5-flash-lite` | Gemini 模型名稱；另可填 `gemini-flash-latest`。已停用的舊名稱會自動換成預設值 |
 | `GEMINI_BUDGET_ENABLED` | 否 | `true` | Gemini 呼叫緊急總開關 |
 | `GEMINI_GLOBAL_RPM_LIMIT` | 否 | `8` | 全站每分鐘上限 |
 | `GEMINI_GLOBAL_DAILY_LIMIT` | 否 | `200` | 全站每日呼叫上限 |

@@ -6,16 +6,31 @@
  */
 
 /**
- * 判斷錯誤是否為 Google 上游額度／限流錯誤（429 / RESOURCE_EXHAUSTED / quota）。
+ * 兩支辨識共用的產生設定。temperature 在 3.5 之後已棄用，不送。
+ * maxOutputTokens 把思考的 token 也算進去，用來防止異常長輸出。
+ */
+export function generationConfigFor(model: string) {
+  // 這個別名會跟著 Google 換成新版 Flash，有的版本收到 minimal 會回錯誤；low 都支援，但要留空間給思考。
+  const isAlias = model === 'gemini-flash-latest';
+  return {
+    responseMimeType: 'application/json',
+    maxOutputTokens: isAlias ? 8192 : 2048,
+    thinkingConfig: { thinkingLevel: isAlias ? 'low' : 'minimal' },
+  };
+}
+
+/**
+ * 判斷錯誤是否出在 Google 帳號或金鑰，而不是這張照片：
+ * 429 額度用完、402 預付餘額用完、403 金鑰沒有權限或專案受限。
  * 這類錯誤「絕不重試」，應直接觸發冷卻熔斷，避免浪費額度或進入付費超額。
  */
 export function isGeminiQuotaError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
   const e = err as { status?: number; message?: string };
-  if (e.status === 429) return true;
+  if (e.status && [402, 403, 429].includes(e.status)) return true;
   const m = (e.message ?? '').toLowerCase();
   return (
-    m.includes('[429 ') ||
+    /\[(402|403|429) /.test(m) ||
     m.includes('429 too many requests') ||
     m.includes('resource_exhausted') ||
     m.includes('quota')
@@ -23,7 +38,7 @@ export function isGeminiQuotaError(err: unknown): boolean {
 }
 
 /**
- * 判斷錯誤是否可重試（僅限暫時性 5xx / timeout / overload，排除 429 額度錯誤）。
+ * 判斷錯誤是否可重試（僅限暫時性 5xx / timeout / overload，排除 402／403／429）。
  * GoogleGenerativeAI SDK 把 status 嵌入 message 字串而非 e.status，需 regex 解。
  */
 export function isRetryable(err: unknown): boolean {

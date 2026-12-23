@@ -2,6 +2,15 @@
 
 所有顯著變更均記錄於此檔。版本格式遵循 [Semantic Versioning](https://semver.org/)。
 
+## [Unreleased]
+
+### Changed — 變更
+- **辨識模型改用 `gemini-3.5-flash-lite`**：Google 已於 2026-12-01 停用 `gemini-2.5-flash`。`.env` 還寫著 `gemini-2.5-flash`、`gemini-2.0-flash` 或 `gemini-1.5-flash` 的不用改，會自動換成新模型；`gemini-flash-latest` 照舊可用。
+- 子套件 `tw-einvoice-vision` 的預設模型同步更換，並不再送 `thinkingConfig` 與 `temperature`，自訂模型時不會因參數不相容而失敗。
+
+### Fixed — 修復
+- 金鑰或帳號被 Google 擋下（402 預付餘額用完、403 金鑰或專案受限）時，視同額度用完、暫停後再試，不再把照片記成辨識失敗；Google 給的原因寫在伺服器紀錄。
+
 ## [v1.0.1] — 2026-12-20
 
 主軸：**修正會記錯帳與漏單的問題**。已經自架的人建議更新，更新前請先看「升級注意」。

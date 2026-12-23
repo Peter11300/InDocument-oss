@@ -64,17 +64,14 @@ async function main() {
 
   const client = new GoogleGenerativeAI(apiKey);
   const model = client.getGenerativeModel({
-    model: process.env.EXTRACTOR_MODEL || 'gemini-2.5-flash',
+    model: process.env.EXTRACTOR_MODEL || 'gemini-3.5-flash-lite',
     generationConfig: {
       responseMimeType: 'application/json',
-      temperature: 0.1,
       maxOutputTokens: 8192,
-      // 關掉 thinking mode，避免吃光 token budget；2.5 Flash 才有效
-      thinkingConfig: { thinkingBudget: 0 },
-    } as any,
+    },
   });
 
-  console.log(`\n▶ 呼叫 ${process.env.EXTRACTOR_MODEL || 'gemini-2.5-flash'} (Vision)...`);
+  console.log(`\n▶ 呼叫 ${process.env.EXTRACTOR_MODEL || 'gemini-3.5-flash-lite'} (Vision)...`);
   const t0 = Date.now();
   const res = await model.generateContent([
     { text: PROMPT },

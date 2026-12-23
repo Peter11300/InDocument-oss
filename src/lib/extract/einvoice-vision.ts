@@ -11,7 +11,7 @@
  *     編造假 QR payload（POC v1 親身踩到）
  *   - schema 內含 `fieldsActuallyVisible` 稽核陣列，server 可比對是否吻合
  *   - 五分類 documentType 讓 Gemini 自己回 UNREADABLE / OTHER 走 fallback
- *   - thinkingBudget=0 避免 2.5-flash 用 thinking tokens 吃光 maxOutputTokens
+ *   - thinkingLevel=minimal 避免思考的 token 吃光 maxOutputTokens
  *
  * Spec ref: 計畫 docs/PLANS/EINVOICE_VISION.md（待寫）
  */
@@ -19,7 +19,13 @@
 import { GoogleGenerativeAI, SchemaType, type Schema } from '@google/generative-ai';
 import { z } from 'zod';
 import { env } from '../env';
-import { isGeminiQuotaError, isRetryable, stripJsonWrapper, withTimeout } from './gemini-utils';
+import {
+  generationConfigFor,
+  isGeminiQuotaError,
+  isRetryable,
+  stripJsonWrapper,
+  withTimeout,
+} from './gemini-utils';
 import {
   reserveGeminiBudget,
   recordGeminiTokens,
@@ -184,16 +190,7 @@ export async function extractEinvoiceFromImage({
   const model = getClient().getGenerativeModel({
     model: env.EXTRACTOR_MODEL,
     systemInstruction: SYSTEM_PROMPT,
-    // thinkingConfig 是 Gemini 2.5+ 才有的欄位，SDK 型別還沒涵蓋。
-    // 用 any cast：邊界 SDK API 抗型別不全，業務型別仍由 EinvoiceVisionResultSchema 守住
-    generationConfig: {
-      responseMimeType: 'application/json',
-      responseSchema: RESPONSE_SCHEMA,
-      temperature: 0.1,
-      // thinkingBudget=0 下單張發票 JSON 約 300–800 tokens，限制 2048 防止異常長輸出浪費費用
-      maxOutputTokens: 2048,
-      thinkingConfig: { thinkingBudget: 0 },
-    } as any,
+    generationConfig: { ...generationConfigFor(env.EXTRACTOR_MODEL), responseSchema: RESPONSE_SCHEMA },
   });
 
   const userPart = [
@@ -260,7 +257,9 @@ export async function extractEinvoiceFromImage({
     } catch (err) {
       if (err instanceof GeminiBudgetExceededError) throw err;
       if (isGeminiQuotaError(err)) {
-        // Google 上游免費額度觸頂：絕不重試，立即啟動全站冷卻並中止批次
+        // 帳號或額度的問題：絕不重試，立即啟動全站冷卻並中止批次
+        // 畫面只說額度用完，真正的原因（餘額用完、專案沒驗證、金鑰停用）要看這行
+        console.error('[gemini] Google 拒絕辨識', (err as Error).message);
         tripGeminiUpstreamCooldown(60_000);
         throw new GeminiBudgetExceededError(
           'upstream_quota',

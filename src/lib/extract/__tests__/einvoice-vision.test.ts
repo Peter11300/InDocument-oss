@@ -8,12 +8,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // 共用 mock：用 module-level 變數讓每個 test 換實作；
 // 否則 einvoice-vision 內 `_client` cache 會鎖死第一次的 mock
 let mockGenerateContent: ReturnType<typeof vi.fn>;
+const mockGetModel = vi.fn();
 
 vi.mock('@google/generative-ai', () => ({
   GoogleGenerativeAI: vi.fn(() => ({
-    getGenerativeModel: () => ({
-      generateContent: (...args: unknown[]) => mockGenerateContent(...args),
-    }),
+    getGenerativeModel: (params: unknown) => {
+      mockGetModel(params);
+      return { generateContent: (...args: unknown[]) => mockGenerateContent(...args) };
+    },
   })),
   SchemaType: {
     OBJECT: 'object',
@@ -26,7 +28,7 @@ vi.mock('@google/generative-ai', () => ({
 vi.mock('../../env', () => ({
   env: {
     GEMINI_API_KEY: 'test-key',
-    EXTRACTOR_MODEL: 'gemini-2.5-flash',
+    EXTRACTOR_MODEL: 'gemini-3.5-flash-lite',
   },
 }));
 
@@ -43,7 +45,10 @@ vi.mock('../../gemini-budget', () => ({
   tripGeminiUpstreamCooldown: (...args: unknown[]) => mockTripCooldown(...args),
 }));
 
+import { env } from '../../env';
 import { extractEinvoiceFromImage } from '../einvoice-vision';
+import { extractStructured } from '../gemini-extractor';
+import { extractEinvoiceFromImage as extractWithPackage } from '../../../../packages/tw-einvoice-vision/src/einvoice-vision';
 
 const VALID_RESPONSE = {
   documentType: 'EINVOICE_B2C',
@@ -74,6 +79,48 @@ describe('extractEinvoiceFromImage', () => {
   beforeEach(() => {
     mockGenerateContent = vi.fn();
     mockTripCooldown.mockClear();
+    mockGetModel.mockClear();
+    (env as { EXTRACTOR_MODEL: string }).EXTRACTOR_MODEL = 'gemini-3.5-flash-lite';
+  });
+
+  describe('送給 Google 的模型參數', () => {
+    const image = { imageBuffer: Buffer.from([0xff]) };
+    const sent = () =>
+      mockGetModel.mock.lastCall?.[0] as { model: string; generationConfig: Record<string, unknown> };
+
+    it.each([
+      ['照片', () => extractEinvoiceFromImage(image)],
+      ['文字', () => extractStructured({ rawText: '總計 350' })],
+    ])('%s辨識：3.5-flash-lite 用 thinkingLevel=minimal，不送 thinkingBudget 與 temperature', async (_name, run) => {
+      mockGenerateContent.mockResolvedValueOnce(mockReply(VALID_RESPONSE));
+      await run();
+      expect(sent().model).toBe('gemini-3.5-flash-lite');
+      expect(sent().generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'minimal' });
+      expect(sent().generationConfig.maxOutputTokens).toBe(2048);
+      expect(sent().generationConfig).not.toHaveProperty('temperature');
+      expect(sent().generationConfig.responseSchema).toBeTruthy();
+    });
+
+    it('gemini-flash-latest 會換成新版 Flash，有的版本收到 minimal 會回錯誤 → 改用 low，輸出上限留空間給思考', async () => {
+      (env as { EXTRACTOR_MODEL: string }).EXTRACTOR_MODEL = 'gemini-flash-latest';
+      mockGenerateContent.mockResolvedValueOnce(mockReply(VALID_RESPONSE));
+      await extractEinvoiceFromImage(image);
+      expect(sent().model).toBe('gemini-flash-latest');
+      expect(sent().generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'low' });
+      expect(sent().generationConfig.maxOutputTokens).toBe(8192);
+    });
+
+    it.each([undefined, 'gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.8-flash'])(
+      '子套件 model=%s：呼叫端可自訂模型，不送任何一代專用的參數',
+      async (model) => {
+        mockGenerateContent.mockResolvedValueOnce(mockReply(VALID_RESPONSE));
+        const out = await extractWithPackage({ ...image, apiKey: 'test-key', model });
+        expect(out.result?.invoiceNumber).toBe('AB12345678');
+        expect(sent().model).toBe(model ?? 'gemini-3.5-flash-lite');
+        expect(sent().generationConfig).not.toHaveProperty('thinkingConfig');
+        expect(sent().generationConfig).not.toHaveProperty('temperature');
+      },
+    );
   });
 
   it('valid response → 回 result + token 用量', async () => {
@@ -144,15 +191,24 @@ describe('extractEinvoiceFromImage', () => {
     expect(out.result?.invoiceNumber).toBe('AB12345678');
   }, 15000);
 
-  it('429 免費額度上限 → 絕不重試，立刻觸發上游冷卻並拋出熔斷錯誤', async () => {
-    const err429 = Object.assign(new Error('[429 Too Many Requests] RESOURCE_EXHAUSTED'), { status: 429 });
-    mockGenerateContent.mockRejectedValue(err429);
+  describe.each([
+    [429, '[429 Too Many Requests] RESOURCE_EXHAUSTED'],
+    [402, '[402 Payment Required] Your prepayment credits are depleted.'],
+    [403, '[403 Forbidden] PERMISSION_DENIED'],
+  ])('%i 是帳號的問題', (status, message) => {
+    it.each([
+      ['照片', () => extractEinvoiceFromImage({ imageBuffer: Buffer.from([0xff]) })],
+      ['文字', () => extractStructured({ rawText: '總計 350' })],
+    ])('%s辨識：絕不重試、觸發上游冷卻、拋出熔斷錯誤，Google 給的原因留在紀錄裡', async (_name, run) => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      mockGenerateContent.mockRejectedValue(Object.assign(new Error(message), { status }));
 
-    await expect(
-      extractEinvoiceFromImage({ imageBuffer: Buffer.from([0xff]) }),
-    ).rejects.toMatchObject({ scope: 'upstream_quota' });
-    expect(mockGenerateContent).toHaveBeenCalledTimes(1);
-    expect(mockTripCooldown).toHaveBeenCalledTimes(1);
+      await expect(run()).rejects.toMatchObject({ scope: 'upstream_quota' });
+      expect(mockGenerateContent).toHaveBeenCalledTimes(1);
+      expect(mockTripCooldown).toHaveBeenCalledTimes(1);
+      expect(log.mock.calls.flat().join(' ')).toContain(message);
+      log.mockRestore();
+    });
   });
 
   it('400 不可重試 → 立刻 fail（不重試 3 次）', async () => {

@@ -66,9 +66,17 @@ export const envSchema = z.object({
     (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
     z.string().min(24, 'CRON_SECRET 至少 24 字元').optional(),
   ),
+  // 2.5／2.0／1.5-flash 都已被 Google 停用；既有 .env 可能還寫著舊名，換成新模型，不讓升級後啟動失敗。
   EXTRACTOR_MODEL: z
-    .enum(['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-flash-latest'])
-    .default('gemini-2.5-flash'),
+    .enum([
+      'gemini-3.5-flash-lite',
+      'gemini-flash-latest',
+      'gemini-2.5-flash',
+      'gemini-2.0-flash',
+      'gemini-1.5-flash',
+    ])
+    .default('gemini-3.5-flash-lite')
+    .transform((m) => (m === 'gemini-flash-latest' ? m : 'gemini-3.5-flash-lite')),
   DRIVE_SYNC_ENABLED: strictBooleanFlag('DRIVE_SYNC_ENABLED', 'false'),
   DRIVE_SYNC_INTERVAL_MIN: z.coerce.number().int().min(1).max(60).default(5),
   DRIVE_SYNC_OVERLAP_SEC: z.coerce.number().int().min(0).max(300).default(30),

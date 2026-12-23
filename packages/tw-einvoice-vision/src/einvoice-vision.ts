@@ -123,7 +123,7 @@ export interface ExtractEinvoiceInput {
   imageBuffer: Buffer;
   /** Defaults to process.env.GEMINI_API_KEY */
   apiKey?: string;
-  /** Defaults to "gemini-2.5-flash" */
+  /** Defaults to "gemini-3.5-flash-lite" */
   model?: string;
   /** Defaults to "image/jpeg" */
   mimeType?: string;
@@ -142,7 +142,7 @@ export interface ExtractEinvoiceOutput {
 export async function extractEinvoiceFromImage({
   imageBuffer,
   apiKey = process.env.GEMINI_API_KEY,
-  model: modelName = 'gemini-2.5-flash',
+  model: modelName = 'gemini-3.5-flash-lite',
   mimeType = 'image/jpeg',
   timeoutMs = 30000,
 }: ExtractEinvoiceInput): Promise<ExtractEinvoiceOutput> {
@@ -157,13 +157,14 @@ export async function extractEinvoiceFromImage({
   const model = client.getGenerativeModel({
     model: modelName,
     systemInstruction: SYSTEM_PROMPT,
+    // No thinkingConfig / temperature: callers may pick any model, and generations disagree on them
+    // (2.x: thinkingBudget, 3.x: thinkingLevel, 3.8 Flash rejects "minimal"). The default model already
+    // thinks at "minimal"; for others, thinking tokens count toward maxOutputTokens.
     generationConfig: {
       responseMimeType: 'application/json',
       responseSchema: RESPONSE_SCHEMA,
-      temperature: 0.1,
       maxOutputTokens: 8192,
-      thinkingConfig: { thinkingBudget: 0 },
-    } as Record<string, unknown>,
+    },
   });
 
   const userPart = [

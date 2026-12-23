@@ -25,3 +25,23 @@ describe('envSchema DRIVE_SYNC_ENABLED', () => {
     },
   );
 });
+
+describe('envSchema EXTRACTOR_MODEL', () => {
+  const model = envSchema.shape.EXTRACTOR_MODEL;
+
+  // 自架的人 .env 可能還寫著舊名；升級後不能啟動失敗，也不能繼續呼叫已停用的模型
+  it.each([undefined, 'gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'])(
+    '%j → gemini-3.5-flash-lite',
+    (input) => {
+      expect(model.parse(input)).toBe('gemini-3.5-flash-lite');
+    },
+  );
+
+  it('gemini-flash-latest 還能用，照使用者的設定', () => {
+    expect(model.parse('gemini-flash-latest')).toBe('gemini-flash-latest');
+  });
+
+  it('不認得的模型直接拒絕', () => {
+    expect(model.safeParse('gemini-9').success).toBe(false);
+  });
+});

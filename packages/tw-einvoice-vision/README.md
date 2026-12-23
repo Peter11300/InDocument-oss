@@ -38,7 +38,7 @@ const { result, validation, error } = await extractAndValidateEinvoice({
   imageBuffer,
   mimeType: 'image/jpeg',
   apiKey: process.env.GEMINI_API_KEY, // 預設讀取環境變數
-  model: 'gemini-2.5-flash',
+  model: 'gemini-3.5-flash-lite', // 預設值，可省略
 });
 
 if (result && validation) {
@@ -54,6 +54,12 @@ if (result && validation) {
   console.error('辨識失敗:', error);
 }
 ```
+
+## 模型
+
+預設 `gemini-3.5-flash-lite`。`gemini-2.5-flash` 已於 2026-12-01 停用，Google 會自動把請求轉給 `gemini-3.5-flash-lite`（[官方說明](https://aistudio.google.com/docs/deprecations)），建議改用新名稱。
+
+`model` 可以填其他 Gemini 模型。本套件不送 `thinkingConfig` 與 `temperature`，各代模型都用自己的預設值，不會因為參數不相容而失敗。一般 Flash 與 Pro 預設會思考，較慢、用量也較多；思考的 token 算在 8192 的輸出上限內。
 
 ## License
 

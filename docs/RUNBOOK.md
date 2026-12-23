@@ -202,7 +202,7 @@ docker compose up -d --build
   - Proxy status：Proxied（橘雲）
   - 不走 Cloudflare 時：Caddy 會自動向 Let's Encrypt 申請憑證，什麼都不用設
 - **Google OAuth**：Cloud Console 專案，redirect URI 必須含 `https://your-domain.example/api/auth/callback/google`；Drive scopes 加 `https://www.googleapis.com/auth/drive.file` + `https://www.googleapis.com/auth/drive.readonly`（後者為 Restricted scope，公開上線需 Google CASA Tier 2 審查；Testing 模式 ≤ 100 test users 可暫時跳過審查）
-- **Gemini API**：https://aistudio.google.com/apikey 取 `GEMINI_API_KEY`（Free Tier 1500 RPD / 1M tokens-min；非 ZDR）
+- **Gemini API**：https://aistudio.google.com/apikey 取 `GEMINI_API_KEY`（免費方案，非 ZDR；用量上限見下方「用量監控」）
 - **Sentry**：（暫無，env 留空）
 - **UptimeRobot**：（之後設）
 
@@ -257,7 +257,12 @@ WHERE "processedAt" > now() - interval '7 days'
 GROUP BY 1 ORDER BY 1 DESC;
 ```
 
-Gemini Free Tier：1500 RPD、1M tokens/min。
+`gemini-3.5-flash-lite` 免費方案：每分鐘 15 次、每日 500 次（2026-12-22 查自 AI Studio，按專案計算）。Google 會調整，以 [AI Studio 的 Rate Limit 頁](https://aistudio.google.com/rate-limit) 為準。
+
+**照片都停在 `OCR_QUOTA_EXCEEDED`** → 看 app 紀錄的 `[gemini] Google 拒絕辨識`：
+- `429`：免費額度用完，每日額度在太平洋時間午夜重置
+- `402`：專案連結了帳單帳戶且預付餘額用完，儲值或換成免費專案的金鑰
+- `403`：金鑰沒有權限，或專案受限、還沒完成驗證，到 AI Studio 檢查該專案
 
 ### 緊急停止
 ```bash

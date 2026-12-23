@@ -39,7 +39,7 @@
 ┌──────────────────────────────────────────────────────────┐
 │  Google APIs (US)                                        │
 │  - Drive：files.list / copy（觸發 OCR）/ delete         │
-│  - Gemini 2.5 Flash：純文字結構化（不送原圖）           │
+│  - Gemini 3.5 Flash-Lite：純文字結構化（不送原圖）      │
 └──────────────────────────────────────────────────────────┘
 ```
 
@@ -60,7 +60,7 @@
 | 計算 | decimal.js | 避免 JS 浮點誤差 |
 | 驗證 | Zod | API boundary 驗證 |
 | 測試 | Vitest + Testcontainers + Playwright | 單元 / 整合 / E2E 三層金字塔 |
-| OCR | Google Drive 內建 OCR + Gemini 2.5 Flash（fallback） / Gemini 2.5 Flash Vision（v1.3 電子發票主路線） | 電子發票直讀紙面欄位；非電子發票走文字 OCR |
+| OCR | Google Drive 內建 OCR + Gemini 3.5 Flash-Lite（fallback） / Gemini 3.5 Flash-Lite Vision（v1.3 電子發票主路線） | 電子發票直讀紙面欄位；非電子發票走文字 OCR |
 
 ## 目錄結構
 
@@ -278,7 +278,7 @@ User (Auth.js 標準 + 業務欄位)
 4. **Cron 觸發**：cron 容器每 5 min `POST /api/cron/drive-sync`（帶 `X-Cron-Secret`）
 5. **List**：`list-new-files.ts` 依 `driveLastSyncAt` 過濾，page over `modifiedTime`
 6. **下載 + MinIO**：`downloadFile` 拉原檔，`preprocessImage` 壓 ≤2MB，存進 MinIO（fileHash dedup）
-7. **🆕 Vision 優先（v1.3）**：`preprocessForVision` 縮到 ≤1536px → `tryVisionExtract` 餵 Gemini 2.5 Flash Vision；prompt 強制反幻想（`fieldsActuallyVisible` 稽核陣列、禁止 pixel-decode QR）；五分類 documentType；server-side validators 跑統編 checksum + 金額對拍 + 發票號碼格式 → `confidenceLevel` 'high' / 'medium' / 'low'
+7. **🆕 Vision 優先（v1.3）**：`preprocessForVision` 縮到 ≤1536px → `tryVisionExtract` 餵 Gemini 3.5 Flash-Lite Vision；prompt 強制反幻想（`fieldsActuallyVisible` 稽核陣列、禁止 pixel-decode QR）；五分類 documentType；server-side validators 跑統編 checksum + 金額對拍 + 發票號碼格式 → `confidenceLevel` 'high' / 'medium' / 'low'
 8. **Vision fallback 路線**：documentType=UNREADABLE/OTHER、無發票號碼、發票號碼格式錯 → fall back 到原 v1.1 path：`runDriveOcr`（Doc copy → 純文字 → delete）→ `extractStructured`（Gemini text-only）→ 入庫
 9. **入庫**：transaction 內建立 `DRIVE_AUTO` `PENDING_REVIEW` PurchaseOrder（含新欄位 `invoiceNumber` / `invoiceDate` / `invoiceRandomCode` / `extractionMethod` / `confidenceLevel`）+ items + DriveFile log
 10. **🆕 Supplier resolution 優先順序（v1.3）**：(a) `Supplier.taxId` 精確 match（需通過統編 checksum） → (b) fuzzy name match → (c) 自動建新 Supplier（taxId 一起寫入，若合法）
