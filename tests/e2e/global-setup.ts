@@ -28,7 +28,17 @@ export const E2E_USER = {
   name: 'E2E 測試用戶',
 };
 
+/** Drive 授權已失效的使用者（drive-reconnect.spec.ts） */
+export const DRIVE_PAUSED_USER = {
+  id: 'e2e_drive_paused',
+  email: 'drive-paused@test.local',
+  name: 'Drive 斷線用戶',
+  driveSyncEnabled: true,
+  driveAuthInvalid: true,
+};
+
 const STORAGE_STATE_PATH = 'tests/e2e/.auth/user.json';
+const DRIVE_PAUSED_STATE_PATH = 'tests/e2e/.auth/drive-paused.json';
 const COOKIE_NAME = 'authjs.session-token';
 const AUTH_SECRET = 'e2e-test-secret-min-16-chars-long-2026';
 // E2E_PORT: Windows (Hyper-V) may reserve 3010; CI keeps the default.
@@ -101,6 +111,10 @@ export default async function globalSetup() {
     MINIO_ACCESS_KEY: 'minioadmin',
     MINIO_SECRET_KEY: 'minioadmin12345',
     MINIO_BUCKET: 'receipts',
+    // 只用來顯示 Drive 相關畫面；沒有排程會呼叫，也不會連到 Google
+    DRIVE_SYNC_ENABLED: 'true',
+    GEMINI_API_KEY: 'e2e-dummy-gemini-key-not-real',
+    CRON_SECRET: 'e2e-dummy-cron-secret-not-real',
     E2E_TEST_AUTH: '1',
     E2E_TEST_AUTH_TOKEN: 'e2e-fallback-token',
     NODE_ENV: 'development' as const,
@@ -112,11 +126,9 @@ export default async function globalSetup() {
   console.log('[e2e] seed user...');
   const { PrismaClient } = await import('@prisma/client');
   const prisma = new PrismaClient({ datasources: { db: { url: env.DATABASE_URL } } });
-  await prisma.user.upsert({
-    where: { email: E2E_USER.email },
-    update: {},
-    create: E2E_USER,
-  });
+  for (const user of [E2E_USER, DRIVE_PAUSED_USER]) {
+    await prisma.user.upsert({ where: { email: user.email }, update: {}, create: user });
+  }
   await prisma.$disconnect();
 
   await killPortIfHeld(PORT);
@@ -139,22 +151,16 @@ export default async function globalSetup() {
 
   console.log('[e2e] 簽 session JWT 並寫 storageState...');
   const { encode } = await import('next-auth/jwt');
-  const token = await encode({
-    token: {
-      sub: E2E_USER.id,
-      name: E2E_USER.name,
-      email: E2E_USER.email,
-    },
-    secret: AUTH_SECRET,
-    salt: COOKIE_NAME,
-    maxAge: 60 * 60 * 24,
-  });
-
-  const storage = {
+  const storageStateOf = async (user: { id: string; name: string; email: string }) => ({
     cookies: [
       {
         name: COOKIE_NAME,
-        value: token,
+        value: await encode({
+          token: { sub: user.id, name: user.name, email: user.email },
+          secret: AUTH_SECRET,
+          salt: COOKIE_NAME,
+          maxAge: 60 * 60 * 24,
+        }),
         domain: 'localhost',
         path: '/',
         expires: Math.floor(Date.now() / 1000) + 60 * 60 * 24,
@@ -164,9 +170,10 @@ export default async function globalSetup() {
       },
     ],
     origins: [],
-  };
+  });
 
   mkdirSync(dirname(STORAGE_STATE_PATH), { recursive: true });
-  writeFileSync(STORAGE_STATE_PATH, JSON.stringify(storage, null, 2));
+  writeFileSync(STORAGE_STATE_PATH, JSON.stringify(await storageStateOf(E2E_USER), null, 2));
+  writeFileSync(DRIVE_PAUSED_STATE_PATH, JSON.stringify(await storageStateOf(DRIVE_PAUSED_USER), null, 2));
   console.log('[e2e] storage state ready →', STORAGE_STATE_PATH);
 }

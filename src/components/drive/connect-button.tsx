@@ -2,13 +2,50 @@
 
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
+import { signIn } from 'next-auth/react';
+
+/**
+ * 重新走一次 Google 授權，回來後同步自動接續。
+ * 不能用網址直接導到 /api/auth/signin/google：Auth.js v5 只收 POST，GET 會變成 Configuration 錯誤頁。
+ * loginHint 讓 Google 預選同一個帳號，免得選錯而連到別的雲端硬碟。
+ */
+const reauthorize = (loginHint?: string) =>
+  signIn('google', { callbackUrl: '/settings/drive' }, loginHint ? { login_hint: loginHint } : undefined);
+
+export function ReconnectButton({ email }: { email?: string }) {
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  return (
+    <div>
+      <button
+        type="button"
+        disabled={pending}
+        onClick={async () => {
+          setPending(true);
+          setFailed(false);
+          try {
+            await reauthorize(email);
+          } catch {
+            setFailed(true);
+          } finally {
+            setPending(false);
+          }
+        }}
+        className="inline-flex min-h-11 items-center gap-2 rounded-md bg-brand px-4 py-2.5 text-sm font-semibold text-brand-fg shadow-sm transition-colors hover:bg-brand-hover disabled:opacity-50"
+      >
+        {pending ? '前往 Google…' : '重新連結 Google Drive'}
+      </button>
+      {failed && <p role="alert" className="mt-2 text-sm text-danger">連不上，請確認網路後再按一次。</p>}
+    </div>
+  );
+}
 
 /**
  * 「同意並連結 Google Drive」按鈕。
  *
  * POST /api/drive/connect。失敗 (DRIVE_AUTH_INVALID) 時引導重新 OAuth。
  */
-export function ConnectButton() {
+export function ConnectButton({ email }: { email?: string }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -20,8 +57,7 @@ export function ConnectButton() {
       const json = await res.json();
       if (!res.ok) {
         if (json.error?.code === 'DRIVE_AUTH_INVALID') {
-          // 引導重新 OAuth
-          window.location.href = '/api/auth/signin/google?prompt=consent';
+          await reauthorize(email);
           return;
         }
         setError(json.error?.message ?? '連結失敗');

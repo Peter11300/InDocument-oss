@@ -3,8 +3,8 @@
  *
  * 流程：
  *   1. 取 Drive client + folderId
- *   2. listNewFiles (overlap 30s)
- *   3. for each new file（DriveFile 表中沒有）順序處理：
+ *   2. 列出資料夾全部圖檔，扣掉 DriveFile 表已經有的
+ *   3. 新檔（新的先做）＋該重試的，順序處理：
  *      a. download from Drive → Buffer
  *      b. preprocessImage (≤ 2MB)
  *      c. upload MinIO
@@ -23,18 +23,21 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../prisma';
 import { uploadFile } from '../storage-minio';
-import { getDriveClient, DriveAuthInvalidError } from './oauth-client';
+import type { drive_v3 } from 'googleapis/build/src/apis/drive';
+import { withDriveAuth, needsReauth, DriveAuthInvalidError } from './oauth-client';
 import { ensureInDocumentFolder, getCurrentFolderId } from './folder-bootstrap';
-import { listNewFiles, type DriveFileEntry } from './list-new-files';
+import { listFolderImages, type DriveFileEntry } from './list-folder-images';
 import { downloadFile } from './download-file';
 import { runDriveOcr } from './drive-ocr';
 import { preprocessImage, MAX_BYTES } from '../extract/image-preprocess';
+import { heicToJpeg } from '../image/heic';
 import { preprocessForVision } from '../image/preprocess';
 import { extractStructured } from '../extract/gemini-extractor';
 import { validate } from '../extract/validate';
 import { isValidTaiwanTaxId } from '../extract/validators';
 import { maskRawText, type GeminiResult } from '../extract/parse-result';
 import { nextOrderNumber } from '../po/order-number';
+import { releaseDiscardedAttachment } from '../po/discarded-attachment';
 import { draftDueDate } from '../po/draft-due-date';
 import { capConfidence, draftAmounts } from '../po/draft-amounts';
 import { getTaiwanDateIso } from '../taiwan-time';
@@ -47,10 +50,16 @@ import { env } from '../env';
 const PLACEHOLDER_SUPPLIER_NAME = '（OCR 待確認廠商）';
 /** 單輪單一使用者最多處理張數，避免單一帳號一次上傳數百張圖拖垮整體排程與 Gemini 配額 */
 const MAX_FILES_PER_RUN = 10;
-const LIST_LIMIT = 50; // 一輪最多列幾張新檔
-/** 失敗檔案重試冷卻（15 分鐘）與最長重試視窗（7 天），避免壞檔每 5 分鐘無限消耗 API 配額 */
+/** 拍了超過這麼久的照片：每天最多用掉一半額度（留給今天的收據），也不給「高信任」 */
+const OLD_PHOTO_MS = 30 * 24 * 60 * 60 * 1000;
+const isOldPhoto = (f: DriveFileEntry) => Date.now() - f.modifiedTime.getTime() > OLD_PHOTO_MS;
+/** 超過 20MB 直接 skip（OCR 處不來） */
+const MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024;
+/** 失敗檔案重試冷卻（15 分鐘），避免壞檔每 5 分鐘就消耗一次 API 配額 */
 const RETRY_COOLDOWN_MS = 15 * 60 * 1000;
-const RETRY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const RETRY_MAX_WAIT_MS = 24 * 60 * 60 * 1000;
+/** 不是照片本身的問題，原因解除後馬上可以重試 */
+const NOT_THE_PHOTOS_FAULT = ['OCR_QUOTA_EXCEEDED', 'DRIVE_AUTH_INVALID'];
 
 export type SyncResult = {
   userId: string;
@@ -63,159 +72,156 @@ export type SyncResult = {
 
 export async function syncUserDrive(userId: string): Promise<SyncResult> {
   const t0 = Date.now();
-  let processed = 0;
-  let failed = 0;
-  let skipped = 0;
-
   try {
-    const drive = await getDriveClient(userId);
-
-    // 1. 取 folderId（自動 ensure）
-    let folderId = await getCurrentFolderId(userId);
-    if (!folderId) {
-      const info = await ensureInDocumentFolder(userId);
-      folderId = info.folderId;
-    }
-
-    // 2. 取 lastSyncAt
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { driveLastSyncAt: true },
-    });
-    const lastSyncAt = user?.driveLastSyncAt ?? null;
-
-    // 3. list 新檔案
-    const newFiles = await listNewFiles({ drive, folderId, lastSyncAt, limit: LIST_LIMIT });
-
-    // 4. dedup：跳過已有結果的。failed 由 4b 依冷卻時間重試，不在這裡當新檔，否則每輪都會重跑一次耗額度
-    const finishedIds = await prisma.driveFile.findMany({
-      where: {
-        userId,
-        id: { in: newFiles.map((f) => f.id) },
-        status: { in: ['processed', 'duplicate', 'skipped', 'failed'] },
-      },
-      select: { id: true },
-    });
-    const finishedSet = new Set(finishedIds.map((e) => e.id));
-    const todoNew = newFiles.filter((f) => !finishedSet.has(f.id));
-
-    // 4b. 抓既有 failed 紀錄（僅重試冷卻滿 15 分鐘且 7 天內的失敗檔，避免壞檔每輪無限打爆 Gemini 配額）
-    const nowMs = Date.now();
-    const retryBefore = new Date(nowMs - RETRY_COOLDOWN_MS);
-    const retryAfter = new Date(nowMs - RETRY_WINDOW_MS);
-    const failedRecords = await prisma.driveFile.findMany({
-      where: {
-        userId,
-        status: 'failed',
-        processedAt: { lte: retryBefore, gte: retryAfter },
-      },
-      orderBy: { processedAt: 'asc' },
-      take: MAX_FILES_PER_RUN,
-      select: { id: true, fileName: true, mimeType: true, driveModifiedTime: true },
-    });
-
-    const todoRetry: DriveFileEntry[] = [];
-    for (const rf of failedRecords) {
-      try {
-        const res = await drive.files.get({
-          fileId: rf.id,
-          fields: 'id,name,mimeType,modifiedTime,size,md5Checksum,trashed',
-        });
-        const data = res.data;
-        if (data.id && data.mimeType?.startsWith('image/') && !data.trashed) {
-          todoRetry.push({
-            id: data.id,
-            name: data.name ?? rf.fileName,
-            mimeType: data.mimeType,
-            modifiedTime: data.modifiedTime ? new Date(data.modifiedTime) : rf.driveModifiedTime,
-            size: data.size ? Number(data.size) : null,
-            md5Checksum: data.md5Checksum ?? null,
-          });
-        }
-      } catch {
-        // file 從 Drive 被刪了 / 其他 error，下輪 cron 再試。先跳。
-      }
-    }
-
-    // 4c. 合併 newFiles + retry，去重並套用單輪配額與每日租戶配額上限（新檔優先，剩餘下輪自動接續）
-    const quota = await checkDailyOcrQuota(userId);
-    const allowedCount = Math.min(MAX_FILES_PER_RUN, quota.remaining);
-    if (allowedCount <= 0) {
-      return {
-        userId,
-        processed: 0,
-        failed: 0,
-        skipped: todoNew.length,
-        durationMs: Date.now() - t0,
-      };
-    }
-
-    const seen = new Set<string>();
-    const todo = [...todoNew, ...todoRetry]
-      .filter((f) => {
-        if (seen.has(f.id)) return false;
-        seen.add(f.id);
-        return true;
-      })
-      .slice(0, allowedCount);
-
-    // 5. 抓 user 既有 supplier（給 fuzzy match）
-    const knownSuppliers = await prisma.supplier.findMany({
-      where: { userId },
-      select: { id: true, name: true },
-    });
-
-    // 7. 順序處理每檔（觸發預算熔斷時立刻停止，不繼續消耗其他檔案）
-    for (const f of todo) {
-      try {
-        await processOneFile({
-          userId,
-          driveFile: f,
-          drive,
-          knownSuppliers,
-        });
-        processed += 1;
-      } catch (err: unknown) {
-        if (err instanceof GeminiBudgetExceededError) {
-          // 已標成 processing，不改回 failed 的話沒有任何一條路會再撿它
-          await recordFailure(userId, f, 'OCR_QUOTA_EXCEEDED', err);
-          if (err.isGlobal) throw err;
-          skipped += 1;
-          break;
-        }
-        const code = errorCodeOf(err);
-        if (FINAL_STATUS[code]) {
-          skipped += 1;
-        } else {
-          failed += 1;
-        }
-        await recordFailure(userId, f, code, err);
-      }
-    }
-
-    // 8. 寫 lastSyncAt。還有新檔沒輪到（每輪張數上限、額度用完、清單只列前 N 筆）時，
-    //    只能推進到最早那張之前；直接寫現在的話，它們下一輪就不會再被列出來，照片無聲消失
-    const attempted = new Set(todo.slice(0, processed + failed + skipped).map((f) => f.id));
-    const pending = todoNew.filter((f) => !attempted.has(f.id)).map((f) => f.modifiedTime.getTime());
-    if (newFiles.length >= LIST_LIMIT) pending.push(newFiles[newFiles.length - 1].modifiedTime.getTime());
-    await prisma.user.update({
-      where: { id: userId },
-      data: { driveLastSyncAt: pending.length > 0 ? new Date(Math.min(...pending) - 1000) : new Date() },
-    });
-
-    return {
-      userId,
-      processed,
-      failed,
-      skipped,
-      durationMs: Date.now() - t0,
-    };
+    return await withDriveAuth(userId, (drive) => syncWithClient(userId, drive, t0));
   } catch (err) {
     if (err instanceof DriveAuthInvalidError) {
       return { userId, processed: 0, failed: 0, skipped: 0, durationMs: Date.now() - t0, driveAuthInvalid: true };
     }
     throw err;
   }
+}
+
+async function syncWithClient(userId: string, drive: drive_v3.Drive, t0: number): Promise<SyncResult> {
+  let processed = 0;
+  let failed = 0;
+  let skipped = 0;
+
+  // 1. 取 folderId（自動 ensure）
+  let folderId = await getCurrentFolderId(userId);
+  if (!folderId) {
+    const info = await ensureInDocumentFolder(userId);
+    folderId = info.folderId;
+  }
+
+  // 2. 列出資料夾全部圖檔；處理過沒有只看 DriveFile 有沒有紀錄，不看時間（原因見 list-folder-images.ts）。
+  //    失敗與做到一半的也算有紀錄，由 4b 依冷卻時間重試，不在這裡當新檔，否則每輪都會重跑一次耗額度
+  const images = await listFolderImages(drive, folderId);
+  const known = await prisma.driveFile.findMany({ where: { userId }, select: { id: true } });
+  const knownIds = new Set(known.map((f) => f.id));
+  const todoNew = images.filter((f) => !knownIds.has(f.id));
+
+  // 4b. 抓該重試的失敗紀錄。processing 超過冷卻時間代表上次處理到一半程式就重啟了，一樣要撿回來。
+  //     不設「幾天內」的下限：那會讓斷線超過幾天的人，照片再也補不回來
+  const unfinished = await prisma.driveFile.findMany({
+    where: {
+      userId,
+      status: { in: ['failed', 'processing'] },
+      processedAt: { lte: new Date(Date.now() - RETRY_COOLDOWN_MS) },
+    },
+    orderBy: { processedAt: 'asc' },
+    select: { id: true, fileName: true, driveModifiedTime: true, processedAt: true, errorCode: true, attempts: true },
+  });
+  const failedRecords = unfinished.filter(isDueForRetry).slice(0, MAX_FILES_PER_RUN);
+
+  const todoRetry: DriveFileEntry[] = [];
+  for (const rf of failedRecords) {
+    try {
+      const res = await drive.files.get({
+        fileId: rf.id,
+        fields: 'id,name,mimeType,modifiedTime,size,md5Checksum,trashed',
+      });
+      const data = res.data;
+      if (data.id && data.mimeType?.startsWith('image/') && !data.trashed) {
+        todoRetry.push({
+          id: data.id,
+          name: data.name ?? rf.fileName,
+          mimeType: data.mimeType,
+          modifiedTime: data.modifiedTime ? new Date(data.modifiedTime) : rf.driveModifiedTime,
+          size: data.size ? Number(data.size) : null,
+          md5Checksum: data.md5Checksum ?? null,
+        });
+      } else {
+        await prisma.driveFile.update({ where: { id: rf.id }, data: GONE });
+      }
+    } catch (err) {
+      if (needsReauth(err)) throw err;
+      // 一定要改紀錄：原封不動的話它永遠排最前面，占滿名額後別的照片都輪不到
+      const deleted = (err as { response?: { status?: number } }).response?.status === 404;
+      await prisma.driveFile.update({ where: { id: rf.id }, data: deleted ? GONE : { processedAt: new Date() } });
+    }
+  }
+
+  // 4c. 合併 newFiles + retry，去重並套用單輪配額與每日租戶配額上限（新檔優先，剩餘下輪自動接續）
+  const quota = await checkDailyOcrQuota(userId);
+  const allowedCount = Math.min(MAX_FILES_PER_RUN, quota.remaining);
+  if (allowedCount <= 0) {
+    return {
+      userId,
+      processed: 0,
+      failed: 0,
+      skipped: todoNew.length,
+      durationMs: Date.now() - t0,
+    };
+  }
+
+  // 一次補一大批舊照片（換手機、搬相簿、以前漏掉的）時，今天的收據不可以等到明天才辨識
+  const oldAllowed = Math.max(0, quota.remaining - Math.ceil(quota.limit / 2));
+  let oldTaken = 0;
+  const seen = new Set<string>();
+  const todo = [...todoNew, ...todoRetry]
+    .filter((f) => {
+      if (seen.has(f.id)) return false;
+      seen.add(f.id);
+      return !isOldPhoto(f) || ++oldTaken <= oldAllowed;
+    })
+    .slice(0, allowedCount);
+
+  // 5. 抓 user 既有 supplier（給 fuzzy match）
+  const knownSuppliers = await prisma.supplier.findMany({
+    where: { userId },
+    select: { id: true, name: true },
+  });
+
+  // 7. 順序處理每檔（觸發預算熔斷時立刻停止，不繼續消耗其他檔案）
+  for (const f of todo) {
+    try {
+      await processOneFile({
+        userId,
+        driveFile: f,
+        drive,
+        knownSuppliers,
+      });
+      processed += 1;
+    } catch (err: unknown) {
+      if (err instanceof GeminiBudgetExceededError) {
+        // 已標成 processing，不改回 failed 的話沒有任何一條路會再撿它
+        await recordFailure(userId, f, 'OCR_QUOTA_EXCEEDED', err);
+        if (err.isGlobal) throw err;
+        skipped += 1;
+        break;
+      }
+      const code = needsReauth(err) ? 'DRIVE_AUTH_INVALID' : errorCodeOf(err);
+      if (FINAL_STATUS[code]) {
+        skipped += 1;
+      } else {
+        failed += 1;
+      }
+      await recordFailure(userId, f, code, err);
+      if (code === 'DRIVE_AUTH_INVALID') throw err;
+    }
+  }
+
+  // 8. 只供畫面顯示與排程排序；沒輪到的照片沒有 DriveFile 紀錄，下一輪自然會再出現
+  await prisma.user.update({ where: { id: userId }, data: { driveLastSyncAt: new Date() } });
+
+  return {
+    userId,
+    processed,
+    failed,
+    skipped,
+    durationMs: Date.now() - t0,
+  };
+}
+
+/** 照片已從 Drive 刪除（或換成別的檔案），不再重試 */
+const GONE = { status: 'skipped', errorCode: 'DRIVE_FILE_GONE' };
+
+/** 每失敗一次間隔加倍，最長一天一次：一直辨識不了、甚至會讓程式當掉的照片，才不會吃光每天的 AI 額度 */
+function isDueForRetry(f: { processedAt: Date; errorCode: string | null; attempts: number }): boolean {
+  if (NOT_THE_PHOTOS_FAULT.includes(f.errorCode ?? '')) return true;
+  const wait = Math.min(RETRY_COOLDOWN_MS * 2 ** Math.max(0, f.attempts - 1), RETRY_MAX_WAIT_MS);
+  return Date.now() - f.processedAt.getTime() >= wait;
 }
 
 // ============================================================
@@ -225,7 +231,7 @@ export async function syncUserDrive(userId: string): Promise<SyncResult> {
 type ProcessOneFileArgs = {
   userId: string;
   driveFile: DriveFileEntry;
-  drive: Awaited<ReturnType<typeof getDriveClient>>;
+  drive: drive_v3.Drive;
   knownSuppliers: Array<{ id: string; name: string }>;
 };
 
@@ -246,16 +252,18 @@ async function processOneFile({
       mimeType: driveFile.mimeType,
       driveModifiedTime: driveFile.modifiedTime,
       status: 'processing',
+      attempts: 1,
     },
-    update: { status: 'processing', errorCode: null, rawResponse: null, processedAt: new Date() },
+    update: { status: 'processing', errorCode: null, rawResponse: null, processedAt: new Date(), attempts: { increment: 1 } },
   });
 
-  // 1. download
-  const rawBuf = await downloadFile(drive, driveFile.id);
-  if (rawBuf.length > 20 * 1024 * 1024) {
-    // 超過 20MB 直接 skip（OCR 處不來）
-    throw makeError('FILE_TOO_LARGE', `${rawBuf.length} bytes`);
+  // 1. download（清單已經有大小，太大的不必抓；抓不完會逾時、一直重試）
+  if ((driveFile.size ?? 0) > MAX_DOWNLOAD_BYTES) throw makeError('FILE_TOO_LARGE', `${driveFile.size} bytes`);
+  const downloaded = await downloadFile(drive, driveFile.id);
+  if (downloaded.length > MAX_DOWNLOAD_BYTES) {
+    throw makeError('FILE_TOO_LARGE', `${downloaded.length} bytes`);
   }
+  const rawBuf = await heicToJpeg(downloaded);
 
   // 2. preprocess（給 Drive OCR 用，壓到 ≤ 2MB；MinIO 也存這版做縮圖預覽）
   const processed = await preprocessImage(rawBuf);
@@ -374,7 +382,8 @@ async function processOneFile({
         invoiceRandomCode: visionSuccess?.einvoiceFields.invoiceRandomCode ?? null,
         extractionMethod,
         confidenceLevel: visionSuccess
-          ? capConfidence(visionSuccess.einvoiceFields.confidenceLevel, totals.matchesFace)
+          // 很久以前的照片多半已經手動登打過：要人看過才能確認，不可一鍵入帳記成兩次
+          ? capConfidence(visionSuccess.einvoiceFields.confidenceLevel, totals.matchesFace && !isOldPhoto(driveFile))
           : null,
         ocrConfidence: {
           confidence: validation.confidence,
@@ -397,6 +406,7 @@ async function processOneFile({
       },
     });
 
+    await releaseDiscardedAttachment(tx, userId, uploaded.storageKey);
     const att = await tx.attachment.create({
       data: {
         userId,
@@ -628,6 +638,7 @@ async function recordFailure(
       status: FINAL_STATUS[code] ?? 'failed',
       errorCode: code,
       rawResponse: maskRawText(message).slice(0, 2000),
+      ...(NOT_THE_PHOTOS_FAULT.includes(code) ? { attempts: { decrement: 1 } } : {}),
     },
   });
 }

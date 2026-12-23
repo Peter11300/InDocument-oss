@@ -10,7 +10,7 @@ import { redirect } from 'next/navigation';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { TopBar } from '@/components/ui/topbar';
-import { ConnectButton, DisconnectButton } from '@/components/drive/connect-button';
+import { ConnectButton, DisconnectButton, ReconnectButton } from '@/components/drive/connect-button';
 import { SyncNowButton } from '@/components/drive/sync-now-button';
 import { env } from '@/lib/env';
 
@@ -33,6 +33,7 @@ export default async function DriveSettingsPage() {
   });
 
   if (!user) redirect('/login');
+  const email = session.user.email ?? undefined;
 
   const folderUrl = user.driveFolderId
     ? `https://drive.google.com/drive/folders/${user.driveFolderId}`
@@ -49,14 +50,21 @@ export default async function DriveSettingsPage() {
           </div>
         ) : null}
 
-        {user.driveAuthInvalid ? (
-          <div className="mb-4 rounded-lg border border-danger/30 border-l-4 border-l-danger bg-danger-soft p-4 text-sm font-medium text-danger">
-            Google 授權已失效，請點下方按鈕重新連結 Google Drive。
-          </div>
-        ) : null}
-
         {!user.driveSyncEnabled ? (
-          <ConsentAndConnect />
+          <ConsentAndConnect email={email} />
+        ) : user.driveAuthInvalid ? (
+          <div className="space-y-4 rounded-lg border border-danger/30 border-l-4 border-l-danger bg-danger-soft p-5">
+            <div>
+              <h2 className="text-lg font-semibold text-danger">Google 授權已失效，同步暫停中</h2>
+              <p className="mt-1 text-sm text-text-2">
+                {email && `請用 ${email} 登入。`}重新連結後會自動接續，暫停期間放進資料夾的照片也會補建成草稿。如果出現權限選項，Google Drive 的項目都要勾選。
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <ReconnectButton email={email} />
+              <DisconnectButton />
+            </div>
+          </div>
         ) : (
           <ConnectedView
             folderName={user.driveFolderName}
@@ -69,7 +77,7 @@ export default async function DriveSettingsPage() {
   );
 }
 
-function ConsentAndConnect() {
+function ConsentAndConnect({ email }: { email?: string }) {
   return (
     <div className="space-y-4">
       <div className="rounded-lg border border-border bg-surface p-5">
@@ -113,7 +121,7 @@ function ConsentAndConnect() {
         <p className="text-sm text-text-2">
           點擊下方按鈕代表你已閱讀並同意上述隱私告知，並授權系統存取你 Google Drive 中指定收據資料夾內的檔案。
         </p>
-        <ConnectButton />
+        <ConnectButton email={email} />
       </div>
     </div>
   );

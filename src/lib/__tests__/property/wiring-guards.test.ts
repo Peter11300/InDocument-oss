@@ -16,6 +16,12 @@ describe('接線守門', () => {
     }
   });
 
+  it('對外連線都有逾時：Drive 或 MinIO 掛住時不可占住同步鎖', () => {
+    expect(code('lib/drive/oauth-client.ts')).toMatch(/drive\(\{[^}]*timeout: TIMEOUT_MS/);
+    expect(code('lib/drive/oauth-client.ts')).toMatch(/transporterOptions: \{ timeout: TIMEOUT_MS/);
+    expect(code('lib/storage-minio.ts')).toMatch(/requestTimeout: [\d_]+, throwOnRequestTimeout: true/);
+  });
+
   it('不可用 UTC 日期當「今天」：一律 getTaiwanDateIso()', () => {
     const files = readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f) && !/__tests__|\.test\./.test(f));
     expect(files.length).toBeGreaterThan(100);

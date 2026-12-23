@@ -161,7 +161,7 @@ src/
 │   ├── drive/                   ⭐ v1.1：Drive sync pipeline
 │   │   ├── oauth-client.ts      OAuth2 client（refresh token + invalidate detect）
 │   │   ├── folder-bootstrap.ts  建/取得「InDocument 收據」folder
-│   │   ├── list-new-files.ts    依 driveLastSyncAt 過濾、page over modifiedTime
+│   │   ├── list-folder-images.ts 列出資料夾全部圖檔（不看時間）
 │   │   ├── download-file.ts     files.copy → Doc → 取 plain text → files.delete
 │   │   ├── drive-ocr.ts         整合 Drive OCR + Gemini 結構化純文字
 │   │   └── sync.ts              整套 pipeline（per-user）
@@ -276,8 +276,8 @@ User (Auth.js 標準 + 業務欄位)
 2. **Folder bootstrap**：呼叫 `folder-bootstrap.ts` 建/取得「InDocument 收據」folder，記到 `User.driveFolderId`
 3. **拍照**：user 用 Drive App / 桌面 Drive 把照片丟進該 folder
 4. **Cron 觸發**：cron 容器每 5 min `POST /api/cron/drive-sync`（帶 `X-Cron-Secret`）
-5. **List**：`list-new-files.ts` 依 `driveLastSyncAt` 過濾，page over `modifiedTime`
-6. **下載 + MinIO**：`downloadFile` 拉原檔，`preprocessImage` 壓 ≤2MB，存進 MinIO（fileHash dedup）
+5. **List**：`list-folder-images.ts` 列出資料夾全部圖檔，扣掉 `DriveFile` 已有紀錄的，新的先處理。`driveLastSyncAt` 只供顯示與排程排序，不當進度：修改時間不是放進資料夾的時間，用它過濾會永遠漏掉照片
+6. **下載 + MinIO**：`downloadFile` 拉原檔（HEIC 先由 `image/heic.ts` 轉 JPEG），`preprocessImage` 壓 ≤2MB，存進 MinIO（fileHash dedup）
 7. **🆕 Vision 優先（v1.3）**：`preprocessForVision` 縮到 ≤1536px → `tryVisionExtract` 餵 Gemini 3.5 Flash-Lite Vision；prompt 強制反幻想（`fieldsActuallyVisible` 稽核陣列、禁止 pixel-decode QR）；五分類 documentType；server-side validators 跑統編 checksum + 金額對拍 + 發票號碼格式 → `confidenceLevel` 'high' / 'medium' / 'low'
 8. **Vision fallback 路線**：documentType=UNREADABLE/OTHER、無發票號碼、發票號碼格式錯 → fall back 到原 v1.1 path：`runDriveOcr`（Doc copy → 純文字 → delete）→ `extractStructured`（Gemini text-only）→ 入庫
 9. **入庫**：transaction 內建立 `DRIVE_AUTO` `PENDING_REVIEW` PurchaseOrder（含新欄位 `invoiceNumber` / `invoiceDate` / `invoiceRandomCode` / `extractionMethod` / `confidenceLevel`）+ items + DriveFile log
@@ -286,8 +286,8 @@ User (Auth.js 標準 + 業務欄位)
 9. **Review**：user 進 `/inbox/drafts` 看待確認清單，一鍵 confirm / batch confirm / discard
 10. **Soft delete**：discard 寫 `discardedAt`，30 天後 hard delete + 清 MinIO（後續 cron）
 11. **手動 sync**：user 在 `/settings/drive` 點「立即同步」→ `POST /api/drive/sync-now`（不等 5 min cron）
-12. **錯誤偵測**：OAuth refresh 失敗時寫 `driveAuthInvalid=true`，UI 顯示「需要重新連結」橫幅
-13. **永不放棄重試**：每輪 cron 自動撈出所有 `DriveFile.status='failed'`、驗證檔案還在 Drive、與新檔合併去重後一起重試；失敗原因存 `errorCode` + `rawResponse` 供 debug
+12. **錯誤偵測**：Drive 呼叫一律走 `withDriveAuth`，授權失效時寫 `driveAuthInvalid=true`，每一頁上方提示重新連結；重新登入後自動接續
+13. **永不放棄重試**：cron 自動撈出 `DriveFile.status='failed'`（以及中斷在 `processing` 的），間隔從 15 分鐘逐次拉長、最長一天一次；驗證檔案還在 Drive（已刪除的標成 `skipped`）、與新檔合併去重後一起重試；失敗原因存 `errorCode` + `rawResponse` 供 debug
 
 > Drive 端暫時 Doc 處理完即被 `files.delete`，**圖片副本只留 InDocument MinIO（台灣 VPS）**。OCR 階段影像在 Google US 處理，結構化階段送 Gemini API（純文字、不送原圖）。詳見 `docs/PRIVACY.md`。
 
@@ -338,6 +338,6 @@ User (Auth.js 標準 + 業務欄位)
 16. **OAuth 最低權限** — Drive 用 `drive.file`（建/刪暫時 Doc）+ `drive.readonly`（cron 列/讀 user 上傳到收據資料夾的檔案）；後者為 Restricted scope，公開上線需 Google CASA Tier 2 審查
 17. **OCR PII 遮罩** — Gemini prompt 指示 + server-side regex 兜底 + 入庫前再驗
 18. **Cron 認證** — `/api/cron/drive-sync` 用 `X-Cron-Secret` header 認證
-19. **Drive token invalidate detect** — refresh 失敗時寫 `driveAuthInvalid=true`，UI 引導重新連結
+19. **Drive token invalidate detect** — 授權過期、被撤銷或權限沒勾齊時寫 `driveAuthInvalid=true`，每一頁上方引導重新連結
 20. **OAuth scope 升級持久化** — Auth.js v5 + PrismaAdapter + JWT mode 下 `linkAccount` 只第一次呼叫；`events.signIn` 主動 upsert 新 refresh_token / scope，確保 scope 升級（如新增 drive.file）後 DB 同步更新
 21. **狀態分流** — `DRAFT`（手動草稿）vs `PENDING_REVIEW`（OCR 自動建立）兩個獨立 enum 值，避免 review 流程跟手動編輯流程心理模型混淆；進貨單列表「待確認」tab 與 `/inbox/drafts` 雙入口，PENDING_REVIEW 在主列表也可見以利 cross-search

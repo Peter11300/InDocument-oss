@@ -41,8 +41,10 @@ export async function ensureInDocumentFolder(userId: string): Promise<{
           folderName: res.data.name ?? FOLDER_NAME,
           webViewLink: res.data.webViewLink ?? null,
         };
-      } catch {
-        // folder 不存在 / 無權限 → 重建
+      } catch (e) {
+        // 只有確定不在了才重建。Google 暫時出錯也重建的話，會多出一個同名資料夾：
+        // 手機繼續傳到舊的，系統只看新的，照片全部收不到
+        if ((e as { response?: { status?: number } }).response?.status !== 404) throw e;
         return null;
       }
     });
@@ -83,5 +85,4 @@ export async function getCurrentFolderId(userId: string): Promise<string | null>
   return user?.driveFolderId ?? null;
 }
 
-export type DriveFolderInfo = Awaited<ReturnType<typeof ensureInDocumentFolder>>;
 export type { drive_v3 };

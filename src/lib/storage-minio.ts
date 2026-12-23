@@ -34,6 +34,8 @@ function getClient(): S3Client {
       region: 'us-east-1', // MinIO 不在意，固定值
       credentials: { accessKeyId, secretAccessKey },
       forcePathStyle: true, // MinIO 必須
+      // SDK 預設無限等：MinIO 掛住時會占住同步鎖，所有人的 Drive 同步都停擺
+      requestHandler: { connectionTimeout: 5_000, requestTimeout: 60_000, throwOnRequestTimeout: true },
     });
   }
   return _client;

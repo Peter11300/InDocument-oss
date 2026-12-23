@@ -272,7 +272,7 @@ Errors：
 辨識不出來時仍會建立低信任草稿（`recognized: false`），讓使用者對照原圖補填。到期日依供應商付款條件計算。
 
 Errors：
-- 400 `INVALID_BODY` / `NO_FILE` / `EMPTY_FILE`、413 `FILE_TOO_LARGE`、415 `UNSUPPORTED_MIME`
+- 400 `INVALID_BODY` / `NO_FILE` / `EMPTY_FILE`、413 `FILE_TOO_LARGE`、415 `UNSUPPORTED_MIME`（格式不支援，或圖片壞掉讀不出來）
 - 409 `DUPLICATE_RECEIPT` — 同一張圖傳過了（details 含 `purchaseOrderId`）
 - 409 `DUPLICATE_INVOICE` — 發票號碼已存在
 - 429 `OCR_DAILY_QUOTA_EXCEEDED` / `OCR_QUOTA_EXCEEDED` / `RATE_LIMITED`
@@ -359,8 +359,9 @@ cron 容器每 5 min 觸發。**不走 withAuth**（沒有 user session），改
 Behavior：
 1. 撈所有 `driveSyncEnabled=true AND driveAuthInvalid=false` 的 user
 2. 對每位 user 跑 `sync.ts` pipeline（list → OCR → 結構化 → 入庫）
-3. OAuth refresh 失敗者標 `driveAuthInvalid=true`
-4. 失敗的 file 寫 `DriveFile { status: 'failed', errorCode, rawResponse }` 供 debug
+3. 授權失效者標 `driveAuthInvalid=true`，計入回應的 `authInvalid`
+4. 其他錯誤計入 `errors`，並寫 app log `[drive-sync] 同步失敗`
+5. 失敗的 file 寫 `DriveFile { status: 'failed', errorCode, rawResponse }` 供 debug
 
 Errors：
 - 401 — `X-Cron-Secret` 不對

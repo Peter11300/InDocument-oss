@@ -33,6 +33,7 @@ import { prisma } from '@/lib/prisma';
 import { createSupplier, createUser } from './helpers';
 
 const IMAGE = readFileSync(path.join(__dirname, '../fixtures/einvoices/sample-b2c-synthetic.png'));
+const HEIC = readFileSync(path.join(__dirname, '../fixtures/images/quad.heic'));
 const SUPPLIER_TAX_ID = '04595257'; // 合法統編（checksum 通過）
 
 function visionSuccess() {
@@ -85,6 +86,21 @@ describe('ingestReceiptImage', () => {
     expect(po.orderDate.toISOString().slice(0, 10)).toBe('2026-12-01');
     expect(po.dueDate.toISOString().slice(0, 10)).toBe('2026-12-31');
     expect(Number(po.total)).toBe(1050);
+  });
+
+  it('手機的 HEIC 照片：建得了單，給 AI 和存檔的都是 JPEG', async () => {
+    const user = await createUser();
+    expect(await ingestReceiptImage({ userId: user.id, buffer: HEIC, fileName: 'IMG_1.HEIC' })).toMatchObject({ ok: true });
+    for (const sent of [mocks.tryVisionExtract.mock.lastCall![0], mocks.uploadFile.mock.lastCall![0].buffer]) {
+      expect((sent as Buffer).subarray(0, 3).toString('hex')).toBe('ffd8ff');
+    }
+  });
+
+  it('壞掉的照片：請使用者換一張，不是「伺服器錯誤」', async () => {
+    const user = await createUser();
+    for (const buffer of [HEIC.subarray(0, 900), IMAGE.subarray(0, 300)]) {
+      expect(await ingestReceiptImage({ userId: user.id, buffer, fileName: 'x' })).toMatchObject({ ok: false, code: 'UNSUPPORTED_MIME', status: 415 });
+    }
   });
 
   it('同一位業主重複上傳同一張 → DUPLICATE_RECEIPT，附既有單號', async () => {

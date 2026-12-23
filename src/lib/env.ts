@@ -79,7 +79,6 @@ export const envSchema = z.object({
     .transform((m) => (m === 'gemini-flash-latest' ? m : 'gemini-3.5-flash-lite')),
   DRIVE_SYNC_ENABLED: strictBooleanFlag('DRIVE_SYNC_ENABLED', 'false'),
   DRIVE_SYNC_INTERVAL_MIN: z.coerce.number().int().min(1).max(60).default(5),
-  DRIVE_SYNC_OVERLAP_SEC: z.coerce.number().int().min(0).max(300).default(30),
 
   // ── Gemini API 7 層免費額度熔斷保護（預設鎖在 Google AI Studio Free Tier 內）──
   GEMINI_BUDGET_ENABLED: strictBooleanFlag('GEMINI_BUDGET_ENABLED', 'true'),

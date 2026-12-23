@@ -19,10 +19,12 @@ import { fileTypeFromBuffer } from 'file-type';
 import { unsafePrisma } from '@/lib/scoped-prisma';
 import { uploadFile } from '@/lib/storage-minio';
 import { preprocessImage, MAX_BYTES as MAX_COMPRESSED_BYTES } from '@/lib/extract/image-preprocess';
+import { heicToJpeg } from '@/lib/image/heic';
 import { preprocessForVision } from '@/lib/image/preprocess';
 import { tryVisionExtract, type VisionExtractResult } from '@/lib/drive/vision-pipeline';
 import { validate } from '@/lib/extract/validate';
 import { maskRawText } from '@/lib/extract/parse-result';
+import { releaseDiscardedAttachment } from '@/lib/po/discarded-attachment';
 import { nextOrderNumber } from '@/lib/po/order-number';
 import { draftDueDate } from '@/lib/po/draft-due-date';
 import { writeAuditLog } from '@/lib/audit-log';
@@ -143,7 +145,7 @@ export async function ingestReceiptImage({
     vision = { source: 'fallback-needed', reason: skipReason, rawResponse: null };
   } else {
     try {
-      const visionPp = await preprocessForVision(buffer);
+      const visionPp = await preprocessForVision(prepared.readable);
       vision = await tryVisionExtract(visionPp.buffer, { userId });
     } catch (e) {
       if (!(e instanceof GeminiBudgetExceededError)) throw e;
@@ -207,7 +209,8 @@ export async function ingestReceiptImage({
   }
 }
 
-type Prepared = { ok: true; compressed: Buffer; fileHash: string };
+/** readable：解得開的原尺寸圖（HEIC 已轉 JPEG），給辨識用 */
+type Prepared = { ok: true; readable: Buffer; compressed: Buffer; fileHash: string };
 
 async function validateAndCompress(raw: Buffer): Promise<Prepared | IngestFailure> {
   if (raw.length === 0) return fail('EMPTY_FILE', '檔案是空的', 400);
@@ -223,13 +226,21 @@ async function validateAndCompress(raw: Buffer): Promise<Prepared | IngestFailur
     );
   }
 
-  const compressed = await preprocessImage(raw);
+  let readable: Buffer;
+  let compressed: Awaited<ReturnType<typeof preprocessImage>>;
+  try {
+    readable = await heicToJpeg(raw);
+    compressed = await preprocessImage(readable);
+  } catch (e) {
+    console.error('[receipts] 圖片讀不出來', actualMime, (e as Error).message);
+    return fail('UNSUPPORTED_MIME', '這張圖片讀不出來，請重拍一張，或轉成 JPG 再上傳', 415);
+  }
   if (compressed.fileSize > MAX_COMPRESSED_BYTES) {
     return fail('FILE_TOO_LARGE', '圖片壓縮後仍超過 2MB 上限', 413);
   }
   // 與 storage-minio 一致：hash 壓縮後的內容
   const fileHash = createHash('sha256').update(compressed.buffer).digest('hex');
-  return { ok: true, compressed: compressed.buffer, fileHash };
+  return { ok: true, readable, compressed: compressed.buffer, fileHash };
 }
 
 interface DraftFields {
@@ -360,10 +371,7 @@ async function createDraftPo(
       },
     });
 
-    // storageKey 由檔案內容決定且全域唯一：同一個檔案還掛在已捨棄的草稿上時，移到新單
-    await tx.attachment.deleteMany({
-      where: { userId, storageKey: file.storageKey, purchaseOrder: { discardedAt: { not: null } } },
-    });
+    await releaseDiscardedAttachment(tx, userId, file.storageKey);
     await tx.attachment.create({
       data: {
         userId,

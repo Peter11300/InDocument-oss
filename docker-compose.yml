@@ -59,7 +59,6 @@ services:
       GEMINI_GLOBAL_RPM_LIMIT: ${GEMINI_GLOBAL_RPM_LIMIT:-8}
       DRIVE_SYNC_ENABLED: ${DRIVE_SYNC_ENABLED:-false}
       DRIVE_SYNC_INTERVAL_MIN: ${DRIVE_SYNC_INTERVAL_MIN:-5}
-      DRIVE_SYNC_OVERLAP_SEC: ${DRIVE_SYNC_OVERLAP_SEC:-30}
     depends_on:
       postgres:
         condition: service_healthy

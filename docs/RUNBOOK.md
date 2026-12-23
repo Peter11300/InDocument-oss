@@ -141,6 +141,12 @@ docker compose up -d --build app
 # 若沒 git（rsync 部署）：從本地 rsync 舊版本上去
 ```
 
+回滾到 v1.0.1 或更早（用修改時間當同步進度的版本）時，還要讓舊版重列一次，否則還沒處理的照片會無聲消失（舊版用 `driveLastSyncAt` 當進度，新版每輪都把它寫成現在）。處理過的有紀錄，不會重複建單：
+
+```sql
+UPDATE users SET "driveLastSyncAt" = NULL WHERE "driveSyncEnabled";
+```
+
 ### DB 回滾
 
 ```bash
@@ -201,7 +207,7 @@ docker compose up -d --build
   - SSL/TLS mode：Full（origin 用 Caddy `local_certs` 自簽，見 `Caddyfile` 註解）
   - Proxy status：Proxied（橘雲）
   - 不走 Cloudflare 時：Caddy 會自動向 Let's Encrypt 申請憑證，什麼都不用設
-- **Google OAuth**：Cloud Console 專案，redirect URI 必須含 `https://your-domain.example/api/auth/callback/google`；Drive scopes 加 `https://www.googleapis.com/auth/drive.file` + `https://www.googleapis.com/auth/drive.readonly`（後者為 Restricted scope，公開上線需 Google CASA Tier 2 審查；Testing 模式 ≤ 100 test users 可暫時跳過審查）
+- **Google OAuth**：Cloud Console 專案，redirect URI 必須含 `https://your-domain.example/api/auth/callback/google`；Drive scopes 加 `https://www.googleapis.com/auth/drive.file` + `https://www.googleapis.com/auth/drive.readonly`（後者為 Restricted scope，公開上線需 Google CASA Tier 2 審查）。**發布狀態要設成 In production，不要停在 Testing**：Testing 發出的授權 7 天就過期，每個人的 Drive 同步每 7 天斷一次。In production 但還沒通過驗證仍可使用，登入時會出現「未經驗證的應用程式」警告，累計上限 100 位使用者（[Google 說明](https://support.google.com/cloud/answer/15549945)）
 - **Gemini API**：https://aistudio.google.com/apikey 取 `GEMINI_API_KEY`（免費方案，非 ZDR；用量上限見下方「用量監控」）
 - **Sentry**：（暫無，env 留空）
 - **UptimeRobot**：（之後設）
@@ -245,6 +251,10 @@ ORDER BY "processedAt" DESC LIMIT 20;
    - `EMPTY_OCR_TEXT`：Drive OCR 抓不到文字（純圖案 / 太糊）
    - `FILE_TOO_LARGE`：壓縮後仍 > 2MB
    - `GEMINI_FAILED` / `SCHEMA_FAIL`：Gemini 失敗，看 rawResponse
+   - `DRIVE_FILE_GONE`（status='skipped'）：照片已從 Drive 刪除，不再重試
+   - `UNKNOWN` 且訊息是「HEIC 解碼…」：照片檔壞掉或格式特殊，請使用者轉成 JPG 重傳
+
+   失敗的照片會自動重試，間隔從 15 分鐘逐次拉長，最長一天一次。
 
 ### 用量監控
 ```sql
@@ -275,11 +285,22 @@ docker compose restart app
 ### 升級到付費 OCR
 plan v4 對照表 C/D/E/F 方案；在 `src/lib/extract/` 加 provider，env `EXTRACTOR_MODEL` 切換。
 
-### Drive token invalidate（user OAuth refresh 失敗）
-症狀：cron log 出現 `invalid_grant` 或 `Token has been expired or revoked`。
-1. server 自動寫 `User.driveAuthInvalid=true`（後續 cron 跳過該 user）
-2. UI 在 `/settings/drive` 顯示「需要重新連結」橫幅
-3. user 重新連結後 server 寫 `driveAuthInvalid=false` 恢復同步
+### Drive 授權失效
+授權過期、被使用者撤銷，或同意畫面沒勾 Drive 權限時：
+1. server 自動寫 `User.driveAuthInvalid=true`，cron 跳過該 user；`driveSyncEnabled` 與 `driveLastSyncAt` 不動
+2. 每一頁上方出現「Google Drive 授權已失效」，點進 `/settings/drive` 按「重新連結」
+3. 重新登入拿到新授權後自動清掉標記，斷線期間的照片與之前失敗的照片都會補處理
+
+**每個人都在登入後第 7 天斷線** → OAuth 發布狀態還在 Testing，到 https://console.cloud.google.com/auth/audience 按「Publish app」，再請使用者各重新登入一次。
+
+**其他原因的失敗**：cron 回應的 `errors` 大於 0，app log 找 `[drive-sync] 同步失敗`：
+```bash
+docker compose logs app --since 1h | grep drive-sync
+```
+同步是否停住（正常每 5 分鐘更新；當天的辨識額度用完時不會更新）：
+```sql
+SELECT id, "driveAuthInvalid", "driveLastSyncAt" FROM users WHERE "driveSyncEnabled";
+```
 
 ### Drive sync 30 天 GC
 discarded DRAFT 目前是 soft delete (`discardedAt`)；hard delete + 清 MinIO 圖片副本還沒接 cron job（v1.2 backlog）。臨時清法：
@@ -315,14 +336,14 @@ user 點「Sign in with Google」直接登入沒看到 scope 同意頁。
 
 **根因**：`prompt=consent` 沒帶或 user 之前已同意過此 OAuth Client 的某 scope，Google 跳過同意頁。
 
-**解法**：強制走 `https://localhost:3010/api/auth/signin/google?prompt=consent`，或請 user 到 https://myaccount.google.com/permissions 移除既有授權再來。
+**解法**：請 user 到 https://myaccount.google.com/permissions 移除既有授權，登出後再登入。（不要用網址直接開 `/api/auth/signin/google`，Auth.js v5 只收 POST，會跳到 `error=Configuration`。）
 
 ### 症狀 4：scope 升級後 connect 仍 403 `DRIVE_AUTH_INVALID`
 DB 看到新 scope + refresh_token 都有，但 `/api/drive/connect` 還是 403。
 
 **根因**：可能是先前 `User.driveAuthInvalid=true` flag 沒被清掉。
 
-**解法**：`events.signIn` 已加自動清 flag 邏輯。若仍卡，手動：
+**解法**：登入拿到新的 refresh_token、且 Drive 權限都有勾時會自動清掉。若仍卡，手動：
 ```sql
 UPDATE users SET "driveAuthInvalid" = false WHERE email = '<user-email>';
 ```
@@ -333,4 +354,4 @@ DELETE FROM accounts WHERE provider='google';
 DELETE FROM sessions;
 -- User row 保留（業務資料 cascade 會被刪）
 ```
-然後 user 走 `/api/auth/signin/google?prompt=consent` 重新登入。`allowDangerousEmailAccountLinking` 會自動 re-link。
+然後 user 登出後從 `/login` 重新登入。`allowDangerousEmailAccountLinking` 會自動 re-link。

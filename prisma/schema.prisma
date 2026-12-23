@@ -375,6 +375,7 @@ model DriveFile {
   ocrProvider       String? // 'drive-builtin' | (v2: 'cloud-vision' | 'claude-vision')
   extractorProvider String? // 'gemini-2-flash' | (v2: 'claude-haiku')
   errorCode         String?
+  attempts          Int      @default(0) // 處理過幾次；愈多次隔愈久才重試
   rawResponse       String? @db.Text // 失敗時保留 LLM raw response 便於除錯
 
   // 連到對應的 Attachment / PO（建立成功才有）

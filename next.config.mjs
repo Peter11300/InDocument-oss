@@ -26,6 +26,10 @@ const nextConfig = {
       './node_modules/sharp/**/*',
       './node_modules/file-type/**/*',
       './node_modules/p-limit/**/*',
+      // HEIC 解碼在獨立執行緒跑，追蹤器看不到它載入了什麼
+      './src/lib/image/heic-worker.mjs',
+      './node_modules/heic-decode/**/*',
+      './node_modules/libheif-js/**/*',
     ],
   },
   experimental: {

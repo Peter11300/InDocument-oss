@@ -89,13 +89,21 @@ describe('ensureInDocumentFolder', () => {
 
   it('已連結但 folder 找不到（404）：重建', async () => {
     findUnique.mockResolvedValueOnce({ driveFolderId: 'fld-404', driveFolderName: FOLDER_NAME });
-    filesGet.mockRejectedValueOnce(new Error('File not found'));
+    filesGet.mockRejectedValueOnce(Object.assign(new Error('File not found'), { response: { status: 404 } }));
     filesCreate.mockResolvedValueOnce({
       data: { id: 'fld-new', name: FOLDER_NAME, webViewLink: null },
     });
 
     const out = await ensureInDocumentFolder('user-1');
     expect(out.folderId).toBe('fld-new');
+  });
+
+  it.each([500, 503, 429, undefined])('Google 暫時出錯（%s）→ 不可另建同名資料夾：手機會繼續傳到舊的，系統卻只看新的', async (status) => {
+    findUnique.mockResolvedValueOnce({ driveFolderId: 'fld-old', driveFolderName: FOLDER_NAME });
+    filesGet.mockRejectedValueOnce(Object.assign(new Error('暫時出錯'), status ? { response: { status } } : {}));
+    await expect(ensureInDocumentFolder('user-1')).rejects.toThrow('暫時出錯');
+    expect(filesCreate).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
   });
 
   it('files.create 沒回 id 拋錯', async () => {

@@ -6,6 +6,7 @@
 import NextAuth from 'next-auth';
 import Credentials from 'next-auth/providers/credentials';
 import { PrismaAdapter } from '@auth/prisma-adapter';
+import { driveAccountOf, hasDriveScopes } from './drive/drive-account';
 import { prisma } from './prisma';
 import { authConfig } from './auth.config';
 import { env } from './env';
@@ -52,7 +53,7 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
 
       if (account?.provider === 'google' && account?.providerAccountId) {
         try {
-          await prisma.account.update({
+          const signedIn = await prisma.account.update({
             where: {
               provider_providerAccountId: {
                 provider: account.provider,
@@ -68,10 +69,14 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
               ...(account.id_token ? { id_token: account.id_token } : {}),
             },
           });
-          await prisma.user.update({
-            where: { id: user.id },
-            data: { driveAuthInvalid: false },
-          });
+          // 同步用的那個帳號拿到新的 refresh_token、權限也勾齊，才算重新授權；清掉標記後同步自動接續
+          const driveAccount = await prisma.account.findFirst(driveAccountOf(user.id));
+          if (account.refresh_token && hasDriveScopes(account.scope) && driveAccount?.id === signedIn.id) {
+            await prisma.user.update({
+              where: { id: user.id },
+              data: { driveAuthInvalid: false },
+            });
+          }
         } catch {
           // 第一次登入時 Account 尚不存在，交由 PrismaAdapter linkAccount 處理
         }
