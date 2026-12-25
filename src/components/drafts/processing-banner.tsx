@@ -3,6 +3,7 @@
 import { Icon } from '@/components/ui/icon';
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import { serverReachable } from '@/lib/api/client';
 
 /**
  * 「正在辨識中」banner — 顯示處理中數量，每 5 秒自動 refresh server component
@@ -13,8 +14,8 @@ export function ProcessingBanner({ count }: { count: number }) {
 
   useEffect(() => {
     if (count <= 0) return;
-    const id = setInterval(() => {
-      router.refresh();
+    const id = setInterval(async () => {
+      if (await serverReachable()) router.refresh();
     }, 5000);
     return () => clearInterval(id);
   }, [count, router]);

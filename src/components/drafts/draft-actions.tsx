@@ -3,10 +3,11 @@
 import { Icon } from '@/components/ui/icon';
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
+import { apiSend, errorMessage, serverReachable } from '@/lib/api/client';
 
 /**
  * 單張 DRAFT 的「確認 / 捨棄」按鈕。
- * 樂觀 UI：點 → optimistic disable → router.refresh()。
+ * 點 → 鎖住兩個按鈕 → 成功就 router.refresh()，失敗（含斷網）顯示原因。
  */
 export function DraftActions({
   draftId,
@@ -17,30 +18,28 @@ export function DraftActions({
   canConfirm: boolean;
 }) {
   const router = useRouter();
-  const [pending, startTransition] = useTransition();
+  const [refreshing, startTransition] = useTransition();
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const pending = submitting || refreshing;
 
-  async function handleConfirm() {
+  async function send(action: 'confirm' | 'discard') {
+    setSubmitting(true);
     setError(null);
-    const res = await fetch(`/api/drafts/${draftId}/confirm`, { method: 'POST' });
-    const json = await res.json();
-    if (!res.ok) {
-      setError(json.error?.message ?? '確認失敗');
-      return;
+    try {
+      await apiSend(`/api/drafts/${draftId}/${action}`, 'POST');
+      startTransition(() => router.refresh());
+    } catch (e) {
+      setError(errorMessage(e));
+      // 可能是伺服器做完了、只有回應斷線，或另一個分頁先按了：更新清單才知道這張還在不在
+      if (await serverReachable()) startTransition(() => router.refresh());
+    } finally {
+      setSubmitting(false);
     }
-    startTransition(() => router.refresh());
   }
 
-  async function handleDiscard() {
-    if (!confirm('確定要捨棄這張草稿？30 天內可從資料庫復原。')) return;
-    setError(null);
-    const res = await fetch(`/api/drafts/${draftId}/discard`, { method: 'POST' });
-    if (!res.ok) {
-      const json = await res.json();
-      setError(json.error?.message ?? '捨棄失敗');
-      return;
-    }
-    startTransition(() => router.refresh());
+  function handleDiscard() {
+    if (confirm('確定要捨棄這張草稿？30 天內可從資料庫復原。')) void send('discard');
   }
 
   return (
@@ -48,7 +47,7 @@ export function DraftActions({
       <div className="flex gap-2">
         <button
           type="button"
-          onClick={handleConfirm}
+          onClick={() => send('confirm')}
           disabled={pending || !canConfirm}
           title={canConfirm ? '轉成正式進貨單' : '請先設定正確的供應商'}
           className="inline-flex items-center gap-1 rounded-md border border-success/25 bg-success-soft px-2.5 py-1.5 text-xs font-semibold text-success transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-40"
@@ -70,7 +69,7 @@ export function DraftActions({
           捨棄
         </button>
       </div>
-      {error ? <span className="text-xs text-danger">{error}</span> : null}
+      {error ? <span role="alert" className="text-xs text-danger">{error}</span> : null}
     </div>
   );
 }

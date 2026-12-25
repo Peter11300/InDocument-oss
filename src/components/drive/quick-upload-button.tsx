@@ -3,6 +3,7 @@
 import { Icon } from '@/components/ui/icon';
 import { useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
+import { serverReachable } from '@/lib/api/client';
 
 /**
  * 「📤 上傳收據」按鈕。
@@ -81,7 +82,7 @@ export function QuickUploadButton({ className }: { className?: string }) {
 
     setProgress(null);
     setDoneMsg({ ok, fail, firstError: errors[0] });
-    startTransition(() => router.refresh());
+    if (fail === 0 || (await serverReachable())) startTransition(() => router.refresh());
   }
 
   const busy = progress !== null;

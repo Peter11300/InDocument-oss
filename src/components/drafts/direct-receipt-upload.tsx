@@ -4,6 +4,7 @@ import { useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { Icon } from '@/components/ui/icon';
 import { useToast } from '@/components/ui/toast';
+import { serverReachable } from '@/lib/api/client';
 
 /**
  * 免 Google Drive OAuth 的「拍照 / 上傳收據直接辨識」按鈕。
@@ -96,7 +97,7 @@ export function DirectReceiptUpload({
     } else if (failCount > 0) {
       toast.error(firstError ?? '辨識失敗，請稍後再試');
     }
-    startTransition(() => router.refresh());
+    if (failCount === 0 || (await serverReachable())) startTransition(() => router.refresh());
   }
 
   const busy = progress !== null;

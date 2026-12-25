@@ -3,6 +3,7 @@
 import { Icon } from '@/components/ui/icon';
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
+import { apiSend, errorMessage } from '@/lib/api/client';
 
 /**
  * 「🔄 立即同步」按鈕。觸發 POST /api/drive/sync-now。
@@ -14,19 +15,19 @@ export function SyncNowButton({
   className?: string;
 }) {
   const router = useRouter();
-  const [pending, startTransition] = useTransition();
+  const [refreshing, startTransition] = useTransition();
+  const [submitting, setSubmitting] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const pending = submitting || refreshing;
 
   async function handleClick() {
+    setSubmitting(true);
     setMsg(null);
     try {
-      const res = await fetch('/api/drive/sync-now', { method: 'POST' });
-      const json = await res.json();
-      if (!res.ok) {
-        setMsg(json.error?.message ?? '同步失敗');
-        return;
-      }
-      const data = json.data;
+      const data = await apiSend<{ timeout?: boolean; processed?: number; failed?: number; skipped?: number }>(
+        '/api/drive/sync-now',
+        'POST',
+      );
       if (data.timeout) {
         setMsg('處理時間較長，背景繼續中...');
       } else {
@@ -36,7 +37,9 @@ export function SyncNowButton({
       }
       startTransition(() => router.refresh());
     } catch (e) {
-      setMsg(`錯誤：${(e as Error).message}`);
+      setMsg(errorMessage(e));
+    } finally {
+      setSubmitting(false);
     }
   }
 
