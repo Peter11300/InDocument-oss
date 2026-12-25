@@ -1,3 +1,4 @@
+import type { Supplier } from '@prisma/client';
 import { withAuth } from '@/lib/api/with-auth';
 import { ok, err, notFound } from '@/lib/api/response';
 import { createSupplierSchema } from '@/lib/schemas/supplier';
@@ -28,10 +29,7 @@ export const PATCH = withAuth<{ id: string }>(async (req, { db, params, user }) 
       action: 'SUPPLIER_UPDATED',
       entityType: 'Supplier',
       entityId: updated.id,
-      diff: {
-        before: pickAuditableFields(existing),
-        after: pickAuditableFields(updated),
-      },
+      diff: updateDiff(existing, updated),
       metadata: extractRequestMetadata(req),
     });
   } catch {
@@ -74,15 +72,23 @@ export const DELETE = withAuth<{ id: string }>(async (req, { db, params, user })
   return ok({ id: params.id, deleted: true });
 });
 
-function pickAuditableFields(s: {
-  name: string;
-  contactName: string | null;
-  phone: string | null;
-  taxId: string | null;
-  paymentTermType: string;
-  paymentTermDays: number;
-  notes: string | null;
-}) {
+function updateDiff(existing: Supplier, updated: Supplier) {
+  const before = pickAuditableFields(existing);
+  const after = pickAuditableFields(updated);
+  // 遮住之後兩邊一樣，不代表沒改
+  if (existing.bankAccountNumber !== updated.bankAccountNumber && before.bankAccountNumber === after.bankAccountNumber) {
+    after.bankAccountNumber += '（號碼有改）';
+  }
+  return { before, after };
+}
+
+/** 操作紀錄刪不掉，匯款帳號只留末 4 碼；太短的留末 4 碼等於整串都留，只寫有填 */
+function maskAccount(account: string | null): string | null {
+  if (!account) return null;
+  return account.length > 8 ? `…${account.slice(-4)}` : '已填';
+}
+
+function pickAuditableFields(s: Supplier) {
   return {
     name: s.name,
     contactName: s.contactName,
@@ -91,6 +97,14 @@ function pickAuditableFields(s: {
     paymentTermType: s.paymentTermType,
     paymentTermDays: s.paymentTermDays,
     notes: s.notes,
+    address: s.address,
+    email: s.email,
+    mobile: s.mobile,
+    lineId: s.lineId,
+    category: s.category,
+    bankName: s.bankName,
+    bankAccountNumber: maskAccount(s.bankAccountNumber),
+    bankAccountName: s.bankAccountName,
   };
 }
 

@@ -14,6 +14,37 @@ describe('actionLabel', () => {
 });
 
 describe('renderAuditDiff', () => {
+  describe('SUPPLIER_UPDATED / SUPPLIER_DELETED', () => {
+    it('聯絡與匯款欄位都有中文名稱，類別不顯示代碼', () => {
+      const out = renderAuditDiff('SUPPLIER_UPDATED', {
+        before: { address: null, email: null, lineId: null, category: 'PRODUCE', bankName: null, bankAccountName: null, bankAccountNumber: null },
+        after: { address: '台南', email: 'a@b.c', lineId: 'x1', category: 'MEAT', bankName: '玉山', bankAccountName: '王', bankAccountNumber: '…5678' },
+      });
+      expect(Object.fromEntries(out.map((c) => [c.label, c.text]))).toEqual({
+        地址: '從 (空) 改為 「台南」',
+        Email: '從 (空) 改為 「a@b.c」',
+        'LINE ID': '從 (空) 改為 「x1」',
+        商品類別: '從 蔬果 改為 肉品',
+        銀行名稱: '從 (空) 改為 「玉山」',
+        匯款戶名: '從 (空) 改為 「王」',
+        匯款帳號: '從 (空) 改為 「…5678」',
+      });
+    });
+
+    it('沒改的欄位不列', () => {
+      const out = renderAuditDiff('SUPPLIER_UPDATED', { before: { name: '甲', phone: null, notes: 'a' }, after: { name: '甲', phone: null, notes: 'b' } });
+      expect(out).toEqual([{ label: '備註', text: '從 「a」 改為 「b」' }]);
+    });
+
+    // 操作紀錄頁只列前 3 項，而資料庫會把欄位依名稱長短重排，匯款帳號本來永遠排最後
+    it('名稱與匯款帳號排最前面，同時改很多欄也看得到', () => {
+      const change = (v: string) => ({ name: v, email: v, notes: v, phone: v, taxId: v, bankName: v, bankAccountNumber: v });
+      const out = renderAuditDiff('SUPPLIER_UPDATED', { before: change('甲'), after: change('乙') });
+      expect(out.slice(0, 2).map((c) => c.label)).toEqual(['名稱', '匯款帳號']);
+      expect(out).toHaveLength(7);
+    });
+  });
+
   describe('PURCHASE_ORDER_UPDATED (before/after)', () => {
     it('notes：null → 字串', () => {
       const out = renderAuditDiff('PURCHASE_ORDER_UPDATED', {

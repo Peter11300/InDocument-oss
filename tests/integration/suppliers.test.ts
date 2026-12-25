@@ -30,6 +30,7 @@ import {
   DELETE,
 } from '@/app/api/suppliers/[id]/route';
 import { prisma } from '@/lib/prisma';
+import { renderAuditDiff } from '@/lib/po/audit-renderer';
 import { call, createPurchaseOrder, createSupplier, createUser, setTestUser } from './helpers';
 
 describe('GET /api/suppliers', () => {
@@ -137,6 +138,76 @@ describe('PATCH /api/suppliers/[id]', () => {
     expect(res.status).toBe(200);
     expect(res.body.data.paymentTermType).toBe('EOM_NET_DAYS');
     expect(res.body.data.paymentTermDays).toBe(60);
+  });
+});
+
+describe('供應商修改紀錄', () => {
+  const ACCOUNT = '808-1234-5678901';
+
+  async function setup() {
+    const user = await createUser();
+    const s = await createSupplier(user.id);
+    await prisma.supplier.update({ where: { id: s.id }, data: { bankAccountNumber: ACCOUNT } });
+    return s;
+  }
+  /** 最新一筆紀錄，換成操作紀錄頁顯示的「欄位 → 說明」 */
+  async function lastLog() {
+    const log = await prisma.auditLog.findFirstOrThrow({ orderBy: { createdAt: 'desc' } });
+    const changes = Object.fromEntries(renderAuditDiff(log.action, log.diff).map((c) => [c.label, c.text]));
+    return { raw: JSON.stringify(log.diff), changes };
+  }
+  const patch = (id: string, body: unknown) => call(PATCH, { method: 'PATCH', body, params: { id } });
+
+  it('地址、Email、手機、LINE、類別、匯款資料改了都看得到；整串帳號不進紀錄', async () => {
+    const s = await setup();
+    const res = await patch(s.id, {
+      address: '台南市中西區', email: 'shop@example.com', mobile: '0912345678', lineId: 'shop1', category: 'MEAT',
+      bankName: '玉山銀行(808)', bankAccountName: '王小明', bankAccountNumber: '9990001112223',
+    });
+    expect(res.status).toBe(200);
+    const { raw, changes } = await lastLog();
+    expect(changes).toEqual({
+      地址: '從 (空) 改為 「台南市中西區」',
+      Email: '從 (空) 改為 「shop@example.com」',
+      行動電話: '從 (空) 改為 「0912345678」',
+      'LINE ID': '從 (空) 改為 「shop1」',
+      商品類別: '從 (空) 改為 肉品',
+      銀行名稱: '從 (空) 改為 「玉山銀行(808)」',
+      匯款戶名: '從 (空) 改為 「王小明」',
+      匯款帳號: '從 「…8901」 改為 「…2223」',
+    });
+    expect(raw).not.toContain('5678901');
+    expect(raw).not.toContain('9990001112223');
+  });
+
+  it('只改帳號前面幾碼：末 4 碼一樣，也看得出有改', async () => {
+    const s = await setup();
+    await patch(s.id, { bankAccountNumber: '700-9999-9998901' });
+    expect((await lastLog()).changes).toEqual({ 匯款帳號: '從 「…8901」 改為 「…8901（號碼有改）」' });
+  });
+
+  it('沒動到帳號就不列；清掉帳號顯示 (空)', async () => {
+    const s = await setup();
+    await patch(s.id, { notes: '改備註', bankAccountNumber: ACCOUNT });
+    expect(Object.keys((await lastLog()).changes)).toEqual(['備註']);
+    await patch(s.id, { bankAccountNumber: '' });
+    expect((await lastLog()).changes).toEqual({ 匯款帳號: '從 「…8901」 改為 (空)' });
+  });
+
+  it('太短的帳號只寫「已填」：留末 4 碼等於整串都留下來', async () => {
+    const s = await setup();
+    await patch(s.id, { bankAccountNumber: '12345678' });
+    const { raw, changes } = await lastLog();
+    expect(changes).toEqual({ 匯款帳號: '從 「…8901」 改為 「已填」' });
+    expect(raw).not.toContain('5678');
+  });
+
+  it('刪除供應商也留得住匯款帳號末 4 碼，不留整串', async () => {
+    const s = await setup();
+    await call(DELETE, { method: 'DELETE', params: { id: s.id } });
+    const { raw, changes } = await lastLog();
+    expect(changes['匯款帳號']).toBe('從 「…8901」 改為 (空)');
+    expect(raw).not.toContain('5678901');
   });
 });
 
