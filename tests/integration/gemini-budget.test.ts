@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
   reserveGeminiBudget,
   recordGeminiTokens,
+  reserveRetryBudget,
   getGeminiQuotaSnapshot,
   GeminiBudgetExceededError,
   _clearUpstreamCooldownForTesting,
@@ -37,6 +38,19 @@ describe('gemini-budget (PostgreSQL 實機原子預扣測試)', () => {
       if (savedEnv[k] === undefined) delete process.env[k];
       else process.env[k] = savedEnv[k];
     }
+  });
+
+  it('重試只扣全站額度，不扣使用者的；全站用完回 false，不拋出', async () => {
+    const used = async () => {
+      const q = await getGeminiQuotaSnapshot('u_retry');
+      return [q.userDailyUsed, q.globalDailyUsed];
+    };
+    await reserveGeminiBudget({ userId: 'u_retry' });
+    expect(await reserveRetryBudget()).toBe(true);
+    expect(await used()).toEqual([1, 2]);
+    process.env.GEMINI_GLOBAL_DAILY_LIMIT = '2';
+    expect(await reserveRetryBudget()).toBe(false);
+    expect(await used()).toEqual([1, 2]);
   });
 
   it('並發 10 筆同時預扣單戶上限 3：保證精準只放行 3 筆，絕不超發', async () => {

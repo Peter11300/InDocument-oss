@@ -28,6 +28,7 @@ import {
 } from './gemini-utils';
 import {
   reserveGeminiBudget,
+  reserveRetryBudget,
   recordGeminiTokens,
   tripGeminiUpstreamCooldown,
   GeminiBudgetExceededError,
@@ -269,7 +270,7 @@ export async function extractEinvoiceFromImage({
       lastError = err;
       if (attempt < MAX_ATTEMPTS - 1 && isRetryable(err)) {
         await new Promise((r) => setTimeout(r, 2000 * Math.pow(2, attempt)));
-        continue;
+        if (await reserveRetryBudget()) continue;
       }
       break;
     }

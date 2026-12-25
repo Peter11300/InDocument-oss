@@ -20,6 +20,7 @@ import {
 } from './gemini-utils';
 import {
   reserveGeminiBudget,
+  reserveRetryBudget,
   recordGeminiTokens,
   tripGeminiUpstreamCooldown,
   GeminiBudgetExceededError,
@@ -147,7 +148,7 @@ export async function extractStructured({
       if (attempt < MAX_ATTEMPTS - 1 && isRetryable(err)) {
         // 僅針對暫時性 5xx / timeout 重試 1 次，絕不對 402／403／429 重試
         await new Promise((r) => setTimeout(r, 2000 * Math.pow(2, attempt)));
-        continue;
+        if (await reserveRetryBudget()) continue;
       }
       break;
     }

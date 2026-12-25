@@ -41,11 +41,13 @@ vi.mock('../../gemini-budget', () => ({
     }
   },
   reserveGeminiBudget: vi.fn().mockResolvedValue(undefined),
+  reserveRetryBudget: vi.fn().mockResolvedValue(true),
   recordGeminiTokens: vi.fn().mockResolvedValue(undefined),
   tripGeminiUpstreamCooldown: (...args: unknown[]) => mockTripCooldown(...args),
 }));
 
 import { env } from '../../env';
+import { reserveRetryBudget } from '../../gemini-budget';
 import { extractEinvoiceFromImage } from '../einvoice-vision';
 import { extractStructured } from '../gemini-extractor';
 import { extractEinvoiceFromImage as extractWithPackage } from '../../../../packages/tw-einvoice-vision/src/einvoice-vision';
@@ -80,6 +82,7 @@ describe('extractEinvoiceFromImage', () => {
     mockGenerateContent = vi.fn();
     mockTripCooldown.mockClear();
     mockGetModel.mockClear();
+    vi.mocked(reserveRetryBudget).mockReset().mockResolvedValue(true);
     (env as { EXTRACTOR_MODEL: string }).EXTRACTOR_MODEL = 'gemini-3.5-flash-lite';
   });
 
@@ -188,7 +191,19 @@ describe('extractEinvoiceFromImage', () => {
 
     const out = await extractEinvoiceFromImage({ imageBuffer: Buffer.from([0xff]) });
     expect(mockGenerateContent).toHaveBeenCalledTimes(2);
+    expect(reserveRetryBudget).toHaveBeenCalledTimes(1); // 真的呼叫幾次就扣幾次全站額度，否則會超過 Google 的免費上限
     expect(out.result?.invoiceNumber).toBe('AB12345678');
+  }, 15000);
+
+  it.each([
+    ['影像', () => extractEinvoiceFromImage({ imageBuffer: Buffer.from([0xff]) })],
+    ['文字', () => extractStructured({ rawText: '高麗菜 2 公斤 100 元' })],
+  ])('%s：重試時全站額度扣不到 → 不再呼叫，回報 AI 出錯，不可拋出', async (_name, extract) => {
+    mockGenerateContent.mockRejectedValue(Object.assign(new Error('[503]'), { status: 503 }));
+    vi.mocked(reserveRetryBudget).mockResolvedValue(false);
+    const out = await extract();
+    expect(mockGenerateContent).toHaveBeenCalledTimes(1);
+    expect(out.error).toMatch(/^GEMINI_(VISION_)?FAILED/);
   }, 15000);
 
   describe.each([

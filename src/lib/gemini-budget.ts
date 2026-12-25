@@ -228,6 +228,21 @@ export async function reserveGeminiBudget(args?: {
   }
 }
 
+/**
+ * 重試前再扣一次全站額度：Google 照實際呼叫次數算，少扣就會超過免費上限。
+ * 不扣個人額度：Google 出錯不是使用者的錯，不該把他一天的額度用掉兩倍。
+ * 扣不到就回 false，由呼叫端放棄重試、走原本的備援。
+ */
+export async function reserveRetryBudget(): Promise<boolean> {
+  try {
+    await reserveGeminiBudget();
+    return true;
+  } catch (e) {
+    if (e instanceof GeminiBudgetExceededError) return false;
+    throw e;
+  }
+}
+
 /** Best-effort 記錄實際消耗的 token 數（供管理者查核實際消耗） */
 export async function recordGeminiTokens(args: {
   userId?: string;
