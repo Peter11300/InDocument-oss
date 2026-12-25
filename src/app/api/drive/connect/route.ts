@@ -14,7 +14,7 @@
 
 import { withAuth } from '@/lib/api/with-auth';
 import { ok, err } from '@/lib/api/response';
-import { prisma } from '@/lib/prisma';
+import { unsafePrisma } from '@/lib/scoped-prisma';
 import {
   ensureInDocumentFolder,
 } from '@/lib/drive/folder-bootstrap';
@@ -27,7 +27,7 @@ export const POST = withAuth(async (_req, { user }) => {
   try {
     const folder = await ensureInDocumentFolder(user.id);
 
-    await prisma.user.update({
+    await unsafePrisma.user.update({
       where: { id: user.id },
       data: {
         driveSyncEnabled: true,

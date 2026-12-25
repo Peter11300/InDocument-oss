@@ -26,7 +26,7 @@ vi.mock('@/lib/require-user', () => {
 //  - PO_VOIDED、OVERPAY、跨租戶 NOT_FOUND
 //  - 攻擊者偽造 clientRequestId 不影響其他人
 //
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { POST } from '@/app/api/payments/route';
 import { DELETE } from '@/app/api/payments/[id]/route';
 import { prisma } from '@/lib/prisma';

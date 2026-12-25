@@ -181,7 +181,7 @@ describe('POST /api/payments/batch', () => {
   });
 
   it('Zod 驗證：超過 50 筆被擋下', async () => {
-    const user = await createUser();
+    await createUser();
     const items = Array.from({ length: 51 }, () => ({
       purchaseOrderId: 'cl' + 'a'.repeat(23),
       clientRequestId: crypto.randomUUID(),

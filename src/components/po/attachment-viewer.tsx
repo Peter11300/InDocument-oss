@@ -27,20 +27,6 @@ export function AttachmentViewer({ attachments }: { attachments: AttachmentItem[
   const isImage = selected.mimeType.startsWith('image/');
   const downloadUrl = `/api/attachments/${selected.id}/download`;
 
-  // ESC 關 lightbox
-  useEffect(() => {
-    if (!lightboxOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setLightboxOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    document.body.style.overflow = 'hidden';
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      document.body.style.overflow = '';
-    };
-  }, [lightboxOpen]);
-
   return (
     <div className="flex flex-col gap-3 sm:flex-row">
       {/* 多張時：左邊縮圖列 */}

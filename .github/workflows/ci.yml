@@ -52,6 +52,9 @@ jobs:
           npm run typecheck
           npx tsc -p packages/tw-einvoice-vision/tsconfig.json --noEmit
 
+      - name: ESLint（租戶隔離、SQL injection 等規則）
+        run: npm run lint
+
       - name: Unit tests + coverage（門檻 80%）
         run: npm run test:coverage
 

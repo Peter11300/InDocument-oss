@@ -7,10 +7,10 @@
 
 import { withAuth } from '@/lib/api/with-auth';
 import { ok } from '@/lib/api/response';
-import { prisma } from '@/lib/prisma';
+import { unsafePrisma } from '@/lib/scoped-prisma';
 
 export const POST = withAuth(async (_req, { user }) => {
-  await prisma.user.update({
+  await unsafePrisma.user.update({
     where: { id: user.id },
     data: { driveSyncEnabled: false },
   });

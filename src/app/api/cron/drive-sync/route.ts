@@ -16,6 +16,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import pLimit from 'p-limit';
 import { unsafePrisma } from '@/lib/scoped-prisma';
 import { env } from '@/lib/env';
+import { isCronRequest } from '@/lib/api/cron-auth';
 import { syncUserDrive } from '@/lib/drive/sync';
 import { GeminiBudgetExceededError } from '@/lib/gemini-budget';
 import {
@@ -29,8 +30,7 @@ const USER_CONCURRENCY = 3;
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
   // 1. 驗 secret
-  const secret = req.headers.get('x-cron-secret');
-  if (!env.CRON_SECRET || secret !== env.CRON_SECRET) {
+  if (!isCronRequest(req)) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
 

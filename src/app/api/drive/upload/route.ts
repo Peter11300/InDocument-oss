@@ -12,7 +12,7 @@ import { Readable } from 'node:stream';
 import { fileTypeFromBuffer } from 'file-type';
 import { withAuth } from '@/lib/api/with-auth';
 import { ok, err } from '@/lib/api/response';
-import { prisma } from '@/lib/prisma';
+import { unsafePrisma } from '@/lib/scoped-prisma';
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit';
 import {
   withDriveAuth,
@@ -34,7 +34,7 @@ export const POST = withAuth(async (req, { user }) => {
   }
 
   // 確認 user 已啟用 Drive 同步
-  const u = await prisma.user.findUnique({
+  const u = await unsafePrisma.user.findUnique({
     where: { id: user.id },
     select: { driveSyncEnabled: true, driveAuthInvalid: true },
   });

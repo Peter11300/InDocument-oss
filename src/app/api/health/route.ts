@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
+import { unsafePrisma } from '@/lib/scoped-prisma';
 
 export async function GET() {
   try {
-    await prisma.$queryRaw`SELECT 1`;
+    await unsafePrisma.$queryRaw`SELECT 1`;
     return NextResponse.json({ ok: true, db: 'up' });
   } catch (e) {
     return NextResponse.json(
