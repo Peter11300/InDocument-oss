@@ -9,6 +9,22 @@ import { test, expect } from '@playwright/test';
 
 test.describe.configure({ mode: 'serial' });
 
+test('換了匯款帳號：操作紀錄頁一眼看得到，只露末 4 碼', async ({ page }) => {
+  const created = await page.request.post('/api/suppliers', { data: { name: '換帳號廠商', bankAccountNumber: '80812345678901' } });
+  const { id } = (await created.json()).data;
+  const res = await page.request.patch(`/api/suppliers/${id}`, {
+    data: {
+      name: '換帳號廠商（新）', phone: '061234567', email: 'a@example.com', notes: '同時改很多欄', taxId: '12345678',
+      bankAccountNumber: '70099998882223',
+    },
+  });
+  expect(res.ok()).toBe(true);
+  await page.goto('/logs');
+  const row = page.locator('tr').filter({ hasText: id }).filter({ hasText: '修改供應商' });
+  await expect(row).toContainText('匯款帳號：從 「…8901」 改為 「…2223」');
+  await page.request.delete(`/api/suppliers/${id}`);
+});
+
 test('新增 + 編輯 + 刪除供應商', async ({ page }) => {
   await page.goto('/suppliers');
   await expect(page.getByRole('heading', { name: '供應商管理' })).toBeVisible();

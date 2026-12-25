@@ -83,6 +83,7 @@ jobs:
           path: |
             tests/e2e/.report/
             tests/e2e/.results/
+          include-hidden-files: true # 資料夾以 . 開頭，不加這行什麼都不會上傳
           retention-days: 14
 
       - name: 金額計算 cross-check

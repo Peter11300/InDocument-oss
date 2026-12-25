@@ -1,7 +1,9 @@
 import { expect, test } from '@playwright/test';
+import { IDLE_SAFE } from './idle-safe';
+import { openPoForm } from './open-po-form';
 
 test('新增進貨單：數量清空或打到一半的注音，畫面不會當掉', async ({ page }) => {
-  await page.goto('/purchase-orders/new');
+  await openPoForm(page);
   await page.getByPlaceholder('品名').first().fill('高麗菜');
   await page.getByLabel('第 1 列單價').fill('100');
   for (const half of ['', 'ㄅ', '1.']) {
@@ -31,7 +33,7 @@ test('部分付款：伺服器已記帳但回應斷線，再按一次不會記�
 
   // 第一次：請求真的送到伺服器，但瀏覽器收不到回應
   await page.route('**/api/payments', async (route) => {
-    await route.fetch();
+    await route.fetch(IDLE_SAFE);
     await route.abort('connectionreset');
   }, { times: 1 });
   const submit = dialog.locator('button[type="submit"]');

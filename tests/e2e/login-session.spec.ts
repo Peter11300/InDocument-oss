@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { IDLE_SAFE } from './idle-safe';
 
 test('已登入從登入書籤返回帳款，登出後可回到登入畫面', async ({ page }) => {
   await page.goto('/login?callbackUrl=https%3A%2F%2Fexample.org');
@@ -15,7 +16,7 @@ test('登出時有請求晚到、把登入 cookie 寫回來 → 仍然要登出'
   let signouts = 0;
   await page.route('**/api/auth/signout', async (route) => {
     const before = await context.cookies();
-    const response = await route.fetch();
+    const response = await route.fetch(IDLE_SAFE);
     if (++signouts > 1) return route.fulfill({ response });
     await context.addCookies(before);
     const { 'set-cookie': _cleared, ...headers } = response.headers();

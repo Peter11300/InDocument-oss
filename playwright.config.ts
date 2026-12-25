@@ -14,14 +14,15 @@ export default defineConfig({
   workers: 1,
   retries: 0,
   // E2E 跑在 next dev：每一頁第一次打開都要現場編譯，CI 慢的時候超過預設的 5 秒，
-  // 網址還沒換就被判失敗。頁面真的壞掉時仍會失敗，只是晚一點
+  // 網址還沒換就被判失敗。頁面真的壞掉時仍會失敗，只是晚一點。
+  // CI 第一次編譯進貨單明細頁實測要 14 秒多，15 秒不夠用
   timeout: 60_000,
-  expect: { timeout: 15_000 },
+  expect: { timeout: 30_000 },
 
   use: {
     baseURL: process.env.E2E_BASE_URL ?? `http://localhost:${process.env.E2E_PORT ?? 3010}`,
     storageState: 'tests/e2e/.auth/user.json',
-    trace: 'on-first-retry',
+    trace: 'retain-on-failure', // retries 是 0，用 on-first-retry 永遠不會有記錄
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
   },
