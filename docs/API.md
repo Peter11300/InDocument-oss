@@ -78,6 +78,7 @@ Body（部分欄位）：
   notes?: string,
   asDraft?: boolean,             // true = DRAFT；false = CONFIRMED
   initialPayments?: [{ amount, paidAt, paymentMethod?, notes?, clientRequestId }],
+  clientRequestId?: string,      // 8～128 字，這份表單的編號；重送時用同一個
 
   // 本單付款條件覆寫（未傳則沿用廠商主檔）
   paymentTermType?: 'CASH' | 'NET_DAYS' | 'EOM_NET_DAYS' | 'CUSTOM',
@@ -89,6 +90,9 @@ Errors：
 - 400 `VALIDATION_ERROR`
 - 400 `ZERO_TOTAL` — 非草稿且總額 ≤ 0
 - 404 `SUPPLIER_NOT_FOUND`
+- 409 `ALREADY_CREATED` — 同一個 `clientRequestId` 已經建過單，但這次的內容或 `asDraft` 不同，或那張已作廢；details 含 `{ id }`
+
+同一個 `clientRequestId`、內容也一樣時回 200 與原本那張（帶 `idempotent: true`），不會多建。
 
 ### `GET /api/purchase-orders/[id]`
 
@@ -248,7 +252,7 @@ Errors：
 
 ### `PATCH /api/suppliers/[id]`
 
-修改（所有欄位選填）。寫 `SUPPLIER_UPDATED` AuditLog（diff 含 before/after pickAuditableFields）。
+修改（所有欄位選填）。寫 `SUPPLIER_UPDATED` AuditLog（diff 含 before/after；匯款帳號只留末 4 碼）。
 
 ### `DELETE /api/suppliers/[id]`
 
@@ -430,6 +434,7 @@ DB 層有 trigger 強制 immutable，UPDATE / DELETE 會被拒絕。
 | `SUPPLIER_NOT_SET` | 400 | 供應商還沒設定，不能確認 |
 | `ALREADY_PROCESSED` | 409 | 同時被別的操作確認、捨棄或修改 |
 | `DUPLICATE_RECEIPT` / `DUPLICATE_INVOICE` | 409 | 收據圖片／發票號碼重複 |
+| `ALREADY_CREATED` | 409 | 同一份新增表單已經建過單，這次內容不同或那張已作廢 |
 | `OCR_DAILY_QUOTA_EXCEEDED` / `OCR_QUOTA_EXCEEDED` | 429 | 個人每日／全站辨識額度用完 |
 | `RATE_LIMITED` | 429 | 操作太頻繁 |
 | `DRIVE_AUTH_INVALID` ⭐ | 403（`/api/drive/upload` 為 401） | Drive 授權失效，需重新連結 |
