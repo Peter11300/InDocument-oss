@@ -22,8 +22,12 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const current = (document.documentElement.getAttribute('data-theme') as Theme) || 'light';
     setThemeState(current);
-    const storedFs = parseFloat(localStorage.getItem('indoc-fs') || '1');
-    if (storedFs >= 0.9 && storedFs <= 1.2) setFontScaleState(storedFs);
+    try {
+      const storedFs = parseFloat(localStorage.getItem('indoc-fs') || '1');
+      if (storedFs >= 0.9 && storedFs <= 1.2) setFontScaleState(storedFs);
+    } catch {
+      // 瀏覽器封鎖站台資料時，光是讀取就會丟例外；整個網站包在這裡面，不接住就整站當掉
+    }
   }, []);
 
   const setTheme = useCallback((next: Theme) => {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { Input } from '@/components/ui/input';
 import { Icon } from '@/components/ui/icon';
 import { cn } from '@/lib/utils';
@@ -104,7 +104,7 @@ export function SupplierCombobox({
           className="absolute z-20 mt-1 max-h-72 w-full overflow-y-auto rounded-md border border-border bg-surface py-1 shadow-lg"
         >
           {recent.length > 0 && (
-            <li className="px-3 pb-1 pt-1.5 text-xs font-semibold uppercase tracking-wide text-text-3">
+            <li role="presentation" className="px-3 pb-1 pt-1.5 text-xs font-semibold uppercase tracking-wide text-text-3">
               最近使用
             </li>
           )}
@@ -113,9 +113,9 @@ export function SupplierCombobox({
             const isFirstNonRecent =
               !isRecent && idx > 0 && recent.some((r) => r.id === all[idx - 1].id);
             return (
-              <div key={s.id}>
+              <Fragment key={s.id}>
                 {isFirstNonRecent && others.length > 0 && (
-                  <li className="px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-wide text-text-3">
+                  <li role="presentation" className="px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-wide text-text-3">
                     全部
                   </li>
                 )}
@@ -140,7 +140,7 @@ export function SupplierCombobox({
                     {formatPaymentTerm(s.paymentTermType, s.paymentTermDays)}
                   </span>
                 </li>
-              </div>
+              </Fragment>
             );
           })}
         </ul>
