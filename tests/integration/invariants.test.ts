@@ -320,14 +320,16 @@ describe('辨識建立的草稿：確認不可改變使用者看到的總額', (
       quantity: fc.integer({ min: 1, max: 20_000 }).map((q) => q / 1000),
       unitPrice: fc.integer({ min: 1, max: 300_000 }).map((p) => p / 100),
     });
-    const round = (n: number) => Math.round(n * 100) / 100;
+    // 票面金額用 Decimal 算，稅只進位一次：989.4965 是 989 元。先進位到分再進位到元會變 990，約每 800 組誤判一次
+    const cents = (n: Decimal) => n.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
     await fc.assert(
       fc.asyncProperty(fc.array(item, { minLength: 1, maxLength: 5 }), fc.constantFrom('含稅', '外加', '免稅', '亂'), fc.nat(5000), async (items, kind, noise) => {
-        const sum = items.reduce((a, i) => a + round(i.quantity * i.unitPrice), 0);
+        const sum = items.reduce((a, i) => a.plus(cents(new Decimal(i.quantity).times(i.unitPrice))), new Decimal(0));
+        const tax = sum.times(0.05).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
         const face = {
-          含稅: { total: round(sum), taxAmount: null },
-          外加: { total: round(sum + Math.round(round(sum * 0.05))), taxAmount: Math.round(round(sum * 0.05)) },
-          免稅: { total: round(sum), taxAmount: 0 },
+          含稅: { total: sum.toNumber(), taxAmount: null },
+          外加: { total: sum.plus(tax).toNumber(), taxAmount: tax.toNumber() },
+          免稅: { total: sum.toNumber(), taxAmount: 0 },
           亂: { total: noise, taxAmount: noise / 7 },
         }[kind]!;
         mocks.tryVisionExtract.mockResolvedValue(vision({ items, ...face }));
@@ -339,10 +341,15 @@ describe('辨識建立的草稿：確認不可改變使用者看到的總額', (
           return;
         }
         expect(r.body.data.total).toBe(draft.total.toFixed(2));
-        if (kind !== '亂') expect(Math.abs(Number(draft.total) - face.total)).toBeLessThanOrEqual(0.02);
+        if (kind !== '亂') expect(draft.total.toNumber()).toBe(face.total);
         expect(await ledgerViolations(user.id)).toEqual([]);
       }),
-      { numRuns: 25 },
+      {
+        numRuns: 25,
+        // 失敗就直接印出反例。縮小反例要一直重跑資料庫，會拖到逾時：看不到反例，還連累後面的測試
+        endOnFailure: true,
+        examples: [[[{ itemName: 'x', unit: '', quantity: 11.857, unitPrice: 1669.05 }], '外加', 0]],
+      },
     );
   }, 120_000);
 
