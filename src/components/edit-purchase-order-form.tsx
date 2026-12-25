@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { PoBasicInfoCard, type PaymentTermOverride } from '@/components/po/basic-info-card';
+import { FormError, type FormErrorState } from '@/components/po/form-error';
 import { PoItemsTable } from '@/components/po/items-table';
 import {
   AttachmentViewer,
@@ -18,6 +19,7 @@ import {
 import { computeAutoDueDate, isoDate, fromIsoDate } from '@/lib/po/auto-due-date';
 import type { PaymentTermTypeInput } from '@/lib/schemas/purchase-order';
 import { t } from '@/lib/i18n/zh-TW';
+import { responseError } from '@/lib/api/client';
 
 type Initial = {
   id: string;
@@ -71,7 +73,7 @@ export function EditPurchaseOrderForm({
   const [termDays, setTermDays] = useState<number>(initial.paymentTermDays ?? 0);
 
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FormErrorState>(null);
 
   const matchedSupplier = useMemo(
     () =>
@@ -146,14 +148,14 @@ export function EditPurchaseOrderForm({
       });
       const json = await res.json();
       if (!res.ok || !json.ok) {
-        setError(json.error?.message ?? '修改失敗');
+        setError({ message: responseError(json, res.status) });
         setSubmitting(false);
         return;
       }
       router.push(`/purchase-orders/${initial.id}`);
       router.refresh();
     } catch {
-      setError(t.errors.network);
+      setError({ message: t.errors.network });
       setSubmitting(false);
     }
   };
@@ -262,11 +264,7 @@ export function EditPurchaseOrderForm({
             readOnly={!isDraft}
           />
 
-          {error && (
-            <div className="rounded-md border-l-4 border-l-danger bg-danger-soft px-4 py-3 text-sm text-danger">
-              {error}
-            </div>
-          )}
+          <FormError error={error} />
         </div>
       </div>
     </div>

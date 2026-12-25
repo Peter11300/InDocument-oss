@@ -22,6 +22,17 @@ describe('isoDate / fromIsoDate', () => {
 });
 
 describe('computeAutoDueDate', () => {
+  // 無效日期一轉成字串就丟例外，整個表單頁會壞掉
+  it.each([
+    ['CASH', '', 0],
+    ['NET_DAYS', '', 30],
+    ['EOM_NET_DAYS', '', 30],
+    ['NET_DAYS', '2026-12-01', 912345678],
+    ['EOM_NET_DAYS', '2026-12-01', 912345678],
+  ])('%s：進貨日期「%s」、%i 天 → 算不出來，回 null 而不是無效日期', (paymentTermType, orderDate, paymentTermDays) => {
+    expect(computeAutoDueDate({ orderDate: fromIsoDate(orderDate), paymentTermType, paymentTermDays })).toBeNull();
+  });
+
   const od = (s: string) => fromIsoDate(s);
 
   describe('CASH', () => {

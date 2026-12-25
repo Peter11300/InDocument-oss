@@ -17,8 +17,14 @@ export type AutoDueDateInput = {
  *   - NET_DAYS N   → orderDate + N 天
  *   - EOM_NET_DAYS → orderDate 月底 + N 天
  *   - CUSTOM       → null（讓使用者手填）
+ *   - 進貨日期被清空、天數大到超出日期範圍 → null（無效日期轉成字串會丟例外，整頁壞掉）
  */
 export function computeAutoDueDate(input: AutoDueDateInput): Date | null {
+  const due = dueDateOf(input);
+  return due && !Number.isNaN(due.getTime()) ? due : null;
+}
+
+function dueDateOf(input: AutoDueDateInput): Date | null {
   const { orderDate, paymentTermType, paymentTermDays } = input;
   // 一律以 UTC 中午為基準，避免 ±時區把日期推前/推後一天
   const od = new Date(
