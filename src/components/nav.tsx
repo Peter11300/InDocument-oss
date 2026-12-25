@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { signOut } from 'next-auth/react';
+import { signOutCompletely } from '@/lib/sign-out';
 import { cn } from '@/lib/utils';
 import { Icon, type IconName } from '@/components/ui/icon';
 
@@ -118,7 +118,7 @@ export function Nav({
           </div>
           <button
             type="button"
-            onClick={() => signOut({ callbackUrl: '/login' })}
+            onClick={signOutCompletely}
             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-text-3 transition-colors hover:bg-white/10 hover:text-text"
             title="登出"
             aria-label="登出"

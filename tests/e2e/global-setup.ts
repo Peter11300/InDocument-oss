@@ -44,6 +44,8 @@ const AUTH_SECRET = 'e2e-test-secret-min-16-chars-long-2026';
 // E2E_PORT: Windows (Hyper-V) may reserve 3010; CI keeps the default.
 const PORT = Number(process.env.E2E_PORT ?? 3010);
 const BASE_URL = `http://localhost:${PORT}`;
+// 對正式建置版跑（先 npm run build）：不用現場編譯，電腦忙時才不會到處逾時，也更接近正式機
+const PROD = process.env.E2E_PROD === '1';
 
 async function waitForUrl(url: string, timeoutMs: number) {
   const start = Date.now();
@@ -117,7 +119,7 @@ export default async function globalSetup() {
     CRON_SECRET: 'e2e-dummy-cron-secret-not-real',
     E2E_TEST_AUTH: '1',
     E2E_TEST_AUTH_TOKEN: 'e2e-fallback-token',
-    NODE_ENV: 'development' as const,
+    NODE_ENV: PROD ? 'production' : 'development',
   };
 
   console.log('[e2e] migrate deploy...');
@@ -133,9 +135,10 @@ export default async function globalSetup() {
 
   await killPortIfHeld(PORT);
 
-  console.log('[e2e] 啟 next dev（port', PORT, '）...');
+  const command = PROD ? 'start' : 'dev';
+  console.log(`[e2e] 啟 next ${command}（port ${PORT}）...`);
   const verbose = process.env.E2E_DEV_VERBOSE === '1';
-  const dev = spawn('npx', ['next', 'dev', '-p', String(PORT)], {
+  const dev = spawn('npx', ['next', command, '-p', String(PORT)], {
     env,
     stdio: verbose ? 'inherit' : ['ignore', 'pipe', 'pipe'],
     shell: true,

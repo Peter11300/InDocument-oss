@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { signOut } from 'next-auth/react';
+import { signOutCompletely } from '@/lib/sign-out';
 import { Icon, type IconName } from '@/components/ui/icon';
 import { ReadingSettings } from './ui/reading-settings';
 import { cn } from '@/lib/utils';
@@ -107,7 +107,7 @@ export function MobileTabBar({
 
               <button
                 type="button"
-                onClick={() => signOut({ callbackUrl: '/login' })}
+                onClick={signOutCompletely}
                 className="flex w-full items-center justify-center gap-2 rounded-lg border border-border-strong bg-surface px-4 py-2.5 text-sm font-medium text-danger transition-colors hover:bg-danger-soft"
               >
                 <Icon name="logout" size="md" />
