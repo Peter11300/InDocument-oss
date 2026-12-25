@@ -21,6 +21,8 @@ test('golden path：建單 → 看板 → 過帳 → 看板清除', async ({ pag
 
   // 填廠商
   const supplierInput = page.getByPlaceholder(/輸入供應商名稱/);
+  // 剛載入的 0.4 秒內，串流送來、還沒換上去的隱藏副本也會被找到
+  await expect(supplierInput).toHaveCount(1);
   await supplierInput.fill('測試廠商 E2E');
   // combobox 沒有候選（因為廠商不存在），按 Esc 關閉下拉
   await page.keyboard.press('Escape');

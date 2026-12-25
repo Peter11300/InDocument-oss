@@ -133,8 +133,11 @@ describe('隨機操作序列（兩兩並行）維持帳本不變量', () => {
   );
 
   it('每一步之後 I1–I6 都成立，而且沒有任何操作回 500', async () => {
+    // 不用 interruptAfterTimeLimit：它到時間就直接結束，還在寫資料庫的那一輪沒停，會跟下一條測試的 TRUNCATE 互鎖
+    const stopAt = Date.now() + 60_000;
     await fc.assert(
       fc.asyncProperty(fc.array(fc.tuple(op, op), { minLength: 1, maxLength: 8 }), async (steps) => {
+        if (Date.now() > stopAt) return;
         _clearRateLimitForTesting();
         const user = await createUser({ email: `${randomUUID()}@t.local` });
         const supplier = await createSupplier(user.id, { name: 'S' });
@@ -183,7 +186,7 @@ describe('隨機操作序列（兩兩並行）維持帳本不變量', () => {
         expect([v.dueItems, v.monthly, v.supplier, v.aging]).toEqual([v.due, v.due, v.due, v.due]);
         expect(v.dashboard).toBe(new Decimal(v.due).toFixed(0));
       }),
-      { numRuns: 40, interruptAfterTimeLimit: 60_000 },
+      { numRuns: 40 },
     );
   }, 120_000);
 });
