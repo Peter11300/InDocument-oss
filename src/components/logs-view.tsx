@@ -8,7 +8,9 @@ import { Table, Thead, Tbody, Tr, Td } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
 import { Icon, type IconName } from '@/components/ui/icon';
 import { SortHeader, type SortState } from '@/components/ui/sortable-table';
+import { formatDate, formatDateTime, formatTime } from '@/lib/i18n/zh-TW';
 import { renderAuditDiff } from '@/lib/po/audit-renderer';
+import { getTaiwanDateIso } from '@/lib/taiwan-time';
 import { cn } from '@/lib/utils';
 
 const ENTITY_LABEL: Record<string, string> = {
@@ -94,14 +96,8 @@ export function LogsView({ rows }: { rows: LogRow[] }) {
   }, [rows]);
 
   const todayCount = useMemo(() => {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = now.getMonth();
-    const d = now.getDate();
-    return rows.filter((r) => {
-      const dt = new Date(r.createdAt);
-      return dt.getFullYear() === y && dt.getMonth() === m && dt.getDate() === d;
-    }).length;
+    const today = getTaiwanDateIso();
+    return rows.filter((r) => getTaiwanDateIso(new Date(r.createdAt)) === today).length;
   }, [rows]);
 
   return (
@@ -181,17 +177,14 @@ export function LogsView({ rows }: { rows: LogRow[] }) {
                 <Tbody>
                   {filtered.map((l) => {
                     const meta = ACTION_META[l.action];
-                    const dt = new Date(l.createdAt);
-                    const date = `${dt.getFullYear()}/${pad(dt.getMonth() + 1)}/${pad(dt.getDate())}`;
-                    const time = `${pad(dt.getHours())}:${pad(dt.getMinutes())}:${pad(dt.getSeconds())}`;
                     const ip = (l.metadata?.ip as string | undefined) ?? '—';
                     const ua = (l.metadata?.userAgent as string | undefined) ?? '—';
                     const diffSummary = formatLogDiff(l.action, l.diff);
                     return (
                       <Tr key={l.id}>
                         <Td className="whitespace-nowrap pl-5">
-                          <div className="num text-sm text-text-2">{date}</div>
-                          <div className="num mono text-xs text-text-3">{time}</div>
+                          <div className="num text-sm text-text-2">{formatDate(l.createdAt)}</div>
+                          <div className="num mono text-xs text-text-3">{formatTime(l.createdAt, true)}</div>
                         </Td>
                         <Td className="whitespace-nowrap">
                           <div className="flex items-center gap-2">
@@ -241,8 +234,6 @@ export function LogsView({ rows }: { rows: LogRow[] }) {
             <ul className="divide-y divide-border xl:hidden">
               {filtered.map((l) => {
                 const meta = ACTION_META[l.action];
-                const dt = new Date(l.createdAt);
-                const dateStr = `${dt.getFullYear()}/${pad(dt.getMonth() + 1)}/${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
                 return (
                   <li key={l.id} className="px-4 py-3">
                     <div className="mb-1.5 flex items-start gap-2">
@@ -250,7 +241,7 @@ export function LogsView({ rows }: { rows: LogRow[] }) {
                         <Icon name={meta.icon} size="sm" className="h-3 w-3" />
                         {meta.label}
                       </Badge>
-                      <span className="num min-w-0 flex-1 truncate text-xs text-text-3">{dateStr}</span>
+                      <span className="num min-w-0 flex-1 truncate text-xs text-text-3">{formatDateTime(l.createdAt)}</span>
                     </div>
                     <div className="mb-1 flex items-center gap-2 pl-1">
                       <div className="avatar h-6 w-6 shrink-0 text-xs">{l.userInitial}</div>
@@ -288,10 +279,6 @@ function compareLogs(a: LogRow, b: LogRow, key: SortKey): number {
     case 'entityType':
       return a.entityType.localeCompare(b.entityType);
   }
-}
-
-function pad(n: number) {
-  return String(n).padStart(2, '0');
 }
 
 function formatLogDiff(action: AuditAction, diff: Record<string, unknown> | null): string {

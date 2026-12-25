@@ -1,6 +1,6 @@
 /**
  * 字串字典 + 格式化 helper。
- * 整站不可繞過 formatTWD / formatDate，避免格式不一致。
+ * 整站不可繞過 formatTWD / formatDate / formatTime / formatDateTime，避免格式不一致。
  */
 
 const TWD = new Intl.NumberFormat('zh-TW', {
@@ -16,7 +16,12 @@ const TWD_EXACT = new Intl.NumberFormat('zh-TW', {
   maximumFractionDigits: 2,
 });
 
-const DATE_SHORT = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'short' });
+// 一定要指定時區：正式機是 UTC，不指定會少 8 小時、凌晨還會少一天
+const timeZone = 'Asia/Taipei';
+const DATE_SHORT = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'short', timeZone });
+const HM = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone } as const;
+const TIME = new Intl.DateTimeFormat('zh-TW', HM);
+const TIME_SECONDS = new Intl.DateTimeFormat('zh-TW', { ...HM, second: '2-digit' });
 
 export function formatTWD(value: string | number | null | undefined, exact = false): string {
   if (value === null || value === undefined || value === '') return '—';
@@ -25,22 +30,24 @@ export function formatTWD(value: string | number | null | undefined, exact = fal
   return exact ? TWD_EXACT.format(n) : TWD.format(n);
 }
 
-export function formatDate(d: Date | string | null | undefined): string {
+type DateInput = Date | string | null | undefined;
+
+function formatWith(format: (d: Date) => string, d: DateInput): string {
   if (!d) return '—';
   const dateObj = typeof d === 'string' ? new Date(d) : d;
-  if (Number.isNaN(dateObj.getTime())) return '—';
-  return DATE_SHORT.format(dateObj);
+  return Number.isNaN(dateObj.getTime()) ? '—' : format(dateObj);
 }
 
-export function formatRelativeDays(d: Date | string): string {
-  const dateObj = typeof d === 'string' ? new Date(d) : d;
-  const today = new Date();
-  const diffMs = dateObj.getTime() - new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
-  const days = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-  if (days === 0) return '今天';
-  if (days > 0) return `${days} 天後`;
-  return `逾期 ${Math.abs(days)} 天`;
-}
+/** 台灣日期，例如 2026/12/24 */
+export const formatDate = (d: DateInput): string => formatWith((x) => DATE_SHORT.format(x), d);
+
+/** 台灣時間（24 小時制），例如 18:45；seconds=true 為 18:45:09 */
+export const formatTime = (d: DateInput, seconds = false): string =>
+  formatWith((x) => (seconds ? TIME_SECONDS : TIME).format(x), d);
+
+/** 台灣日期加時間，例如 2026/12/24 18:45 */
+export const formatDateTime = (d: DateInput): string =>
+  formatWith((x) => `${DATE_SHORT.format(x)} ${TIME.format(x)}`, d);
 
 /** 格式化付款條件（避免出現「月結 N 天 30 天」這類重複文案） */
 export function formatPaymentTerm(

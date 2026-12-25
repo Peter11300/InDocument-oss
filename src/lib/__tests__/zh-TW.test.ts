@@ -1,8 +1,7 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import {
   formatTWD,
   formatDate,
-  formatRelativeDays,
   formatPaymentTerm,
   t,
 } from '../i18n/zh-TW';
@@ -50,34 +49,27 @@ describe('formatDate', () => {
   });
 });
 
-describe('formatRelativeDays', () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-05-05T12:00:00Z'));
-  });
+
+// 正式機的時區是 UTC：沒指定時區的寫法在台灣的開發機上永遠是對的，要換掉時區才測得出來
+describe.each(['UTC', 'America/New_York'])('伺服器時區是 %s 時，仍顯示台灣時間', (tz) => {
+  const original = process.env.TZ;
   afterEach(() => {
-    vi.useRealTimers();
+    if (original === undefined) delete process.env.TZ;
+    else process.env.TZ = original;
   });
 
-  it('未來：N 天後', () => {
-    expect(formatRelativeDays(new Date('2026-05-08T12:00:00Z'))).toBe('3 天後');
-  });
-
-  it('今天（同一日）', () => {
-    // formatRelativeDays 用 local time 算 today；用 fake now 同一秒避免時區漂移
-    expect(formatRelativeDays(new Date('2026-05-05T12:00:00Z'))).toBe('今天');
-  });
-
-  it('過去：逾期 N 天', () => {
-    expect(formatRelativeDays(new Date('2026-05-01T12:00:00Z'))).toBe('逾期 4 天');
-  });
-
-  it('明天 → 1 天後', () => {
-    expect(formatRelativeDays(new Date('2026-05-06T12:00:00Z'))).toBe('1 天後');
-  });
-
-  it('字串輸入也支援', () => {
-    expect(formatRelativeDays('2026-05-10T12:00:00Z')).toBe('5 天後');
+  it('日期、時間都換算成台灣時間（含跨日、跨年）', async () => {
+    process.env.TZ = tz;
+    vi.resetModules();
+    const { formatDate, formatTime, formatDateTime } = await import('../i18n/zh-TW');
+    expect(formatDateTime('2026-12-24T10:45:00Z')).toBe('2026/12/24 18:45');
+    expect(formatDateTime(new Date('2026-12-31T16:05:09Z'))).toBe('2027/1/1 00:05');
+    expect(formatTime('2026-12-31T16:05:09Z', true)).toBe('00:05:09');
+    expect(formatDate('2026-12-31T16:05:09Z')).toBe('2027/1/1');
+    // 純日期欄位（@db.Date）讀出來是 UTC 0 點，不可以變成前一天
+    expect(formatDate(new Date('2026-02-28T00:00:00Z'))).toBe('2026/2/28');
+    expect(formatDateTime(null)).toBe('—');
+    expect(formatTime('not-a-date')).toBe('—');
   });
 });
 

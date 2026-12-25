@@ -12,7 +12,7 @@ import { ConfirmDraftButton } from '@/components/po/confirm-draft-button';
 import { AttachmentViewer } from '@/components/po/attachment-viewer';
 import Decimal from 'decimal.js';
 import { calculatePaymentStatus, type PaymentStatus } from '@/lib/payable';
-import { formatDate, formatTWD, t } from '@/lib/i18n/zh-TW';
+import { formatDate, formatDateTime, formatTWD, t } from '@/lib/i18n/zh-TW';
 import { renderAuditDiff, actionLabel } from '@/lib/po/audit-renderer';
 
 export const dynamic = 'force-dynamic';
@@ -337,11 +337,7 @@ export default async function PurchaseOrderDetailPage({
                             {u?.name ?? u?.email ?? '系統'}
                           </span>
                           <time className="num">
-                            {formatDate(log.createdAt)}{' '}
-                            {new Date(log.createdAt).toLocaleTimeString('zh-TW', {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
+                            {formatDateTime(log.createdAt)}
                           </time>
                         </div>
                         {changes.length > 0 && (

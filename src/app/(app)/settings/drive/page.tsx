@@ -8,11 +8,12 @@
 import { Icon } from '@/components/ui/icon';
 import { redirect } from 'next/navigation';
 import { auth } from '@/lib/auth';
-import { prisma } from '@/lib/prisma';
+import { unsafePrisma } from '@/lib/scoped-prisma';
 import { TopBar } from '@/components/ui/topbar';
 import { ConnectButton, DisconnectButton, ReconnectButton } from '@/components/drive/connect-button';
 import { SyncNowButton } from '@/components/drive/sync-now-button';
 import { env } from '@/lib/env';
+import { formatDateTime } from '@/lib/i18n/zh-TW';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,7 +21,7 @@ export default async function DriveSettingsPage() {
   const session = await auth();
   if (!session?.user?.id) redirect('/login');
 
-  const user = await prisma.user.findUnique({
+  const user = await unsafePrisma.user.findUnique({
     where: { id: session.user.id },
     select: {
       driveSyncEnabled: true,
@@ -149,7 +150,7 @@ function ConnectedView({
           </div>
           <div className="flex gap-2">
             <dt className="text-text-3">上次同步：</dt>
-            <dd className="num text-text">{lastSyncAt ? new Date(lastSyncAt).toLocaleString('zh-TW') : '尚未同步'}</dd>
+            <dd className="num text-text">{lastSyncAt ? formatDateTime(lastSyncAt) : '尚未同步'}</dd>
           </div>
         </dl>
       </div>

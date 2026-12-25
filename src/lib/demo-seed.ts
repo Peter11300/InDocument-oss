@@ -8,6 +8,7 @@ import {
   SupplierCategory,
   type PrismaClient,
 } from '@prisma/client';
+import { getTaiwanDateIsoShifted } from './taiwan-time';
 
 export async function ensureDemoSeed(prisma: PrismaClient, userId: string): Promise<void> {
   const existing = await prisma.supplier.count({ where: { userId } });
@@ -62,18 +63,10 @@ export async function ensureDemoSeed(prisma: PrismaClient, userId: string): Prom
   );
 
   const today = new Date();
-  const shiftDays = (n: number) => {
-    const d = new Date(today);
-    d.setDate(d.getDate() + n);
-    return d;
-  };
+  const shiftDays = (n: number) => new Date(getTaiwanDateIsoShifted(today, n));
 
-  const formatOrderNo = (d: Date, seq: number) => {
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `P-${y}${m}${day}-${String(seq).padStart(3, '0')}`;
-  };
+  const formatOrderNo = (d: Date, seq: number) =>
+    `P-${d.toISOString().slice(0, 10).replaceAll('-', '')}-${String(seq).padStart(3, '0')}`;
 
   const ordersData = [
     {
@@ -129,7 +122,7 @@ export async function ensureDemoSeed(prisma: PrismaClient, userId: string): Prom
     },
     {
       supplier: suppliers[2],
-      orderDate: today,
+      orderDate: shiftDays(0),
       dueDate: shiftDays(15),
       subtotal: '3500.00',
       taxAmount: '175.00',

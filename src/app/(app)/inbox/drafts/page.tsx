@@ -12,7 +12,7 @@ import { Icon } from '@/components/ui/icon';
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { auth } from '@/lib/auth';
-import { prisma } from '@/lib/prisma';
+import { unsafePrisma } from '@/lib/scoped-prisma';
 import { TopBar } from '@/components/ui/topbar';
 import { SyncNowButton } from '@/components/drive/sync-now-button';
 import {
@@ -26,6 +26,7 @@ import { DirectReceiptUpload } from '@/components/drafts/direct-receipt-upload';
 import { PLACEHOLDER_SUPPLIER_NAME } from '@/lib/drive/sync';
 import { checkDailyOcrQuota } from '@/lib/ocr-quota';
 import { env } from '@/lib/env';
+import { formatDate } from '@/lib/i18n/zh-TW';
 import { AUTO_DRAFT_SOURCES } from '@/lib/po/draft-sources';
 
 export const dynamic = 'force-dynamic';
@@ -57,21 +58,21 @@ export default async function DraftsInboxPage() {
   const session = await auth();
   if (!session?.user?.id) redirect('/login');
 
-  const userQ = prisma.user.findUnique({
+  const userQ = unsafePrisma.user.findUnique({
     where: { id: session.user.id },
     select: { driveSyncEnabled: true, driveFolderId: true },
   });
 
   // 「正在辨識中」紀錄（user 拍照後 cron 處理 ~5-15s/張，期間 status='processing'）
-  const processingQ = prisma.driveFile.count({
+  const processingQ = unsafePrisma.driveFile.count({
     where: { userId: session.user.id, status: 'processing' },
   });
   // 失敗中等 retry 的紀錄（永不放棄策略下 cron 每 5 min 自動重試）
-  const failedQ = prisma.driveFile.count({
+  const failedQ = unsafePrisma.driveFile.count({
     where: { userId: session.user.id, status: 'failed' },
   });
 
-  const draftsQ = prisma.purchaseOrder.findMany({
+  const draftsQ = unsafePrisma.purchaseOrder.findMany({
     where: {
       userId: session.user.id,
       status: 'PENDING_REVIEW',
@@ -192,7 +193,7 @@ export default async function DraftsInboxPage() {
                   </div>
 
                   <div className="text-sm text-text-2">
-                    {new Date(d.orderDate).toLocaleDateString('zh-TW')}
+                    {formatDate(d.orderDate)}
                   </div>
 
                   <div className="min-w-[110px] text-right text-sm font-semibold text-text">
