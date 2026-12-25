@@ -50,6 +50,8 @@ export const createPurchaseOrderSchema = z
     // 本單付款條件覆寫：未傳則沿用廠商主檔
     paymentTermType: paymentTermTypeEnum.optional(),
     paymentTermDays: paymentTermDaysSchema.optional(),
+    /** 這份表單的編號：同一份再送一次時回原本那張，不會多建。更新前就開著的頁面不會帶 */
+    clientRequestId: z.string().min(8).max(128).optional(),
     // simpleAmount 欄位已移除（從未實作對應功能）
   })
   .refine((d) => d.supplierId || d.supplierName, {

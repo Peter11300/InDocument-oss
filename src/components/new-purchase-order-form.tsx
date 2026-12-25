@@ -1,10 +1,12 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import Decimal from 'decimal.js';
 import { Button } from '@/components/ui/button';
 import { PoBasicInfoCard } from '@/components/po/basic-info-card';
+import { FormError, type FormErrorState } from '@/components/po/form-error';
 import { PoItemsTable } from '@/components/po/items-table';
 import { PoPaymentRecordsCard } from '@/components/po/payment-records-card';
 import {
@@ -22,6 +24,7 @@ import type { PaymentTermOverride } from '@/components/po/basic-info-card';
 import type { PaymentTermTypeInput } from '@/lib/schemas/purchase-order';
 import { getTaiwanDateIso } from '@/lib/taiwan-time';
 import { numericInput } from '@/lib/calculations';
+import { responseError } from '@/lib/api/client';
 
 const DRAFT_KEY = 'indocument:new-po:v1';
 
@@ -54,7 +57,9 @@ export function NewPurchaseOrderForm({ suppliers }: { suppliers: PoSupplierLite[
   const [payments, setPayments] = useState<PoPaymentRow[]>([]);
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FormErrorState>(null);
+  /** 這份表單其實已經建好的那張單，和這次送出的內容不同 */
+  const [existing, setExisting] = useState<{ id: string; asDraft: boolean } | null>(null);
 
   // 本單付款條件覆寫（'' = 沿用廠商主檔）
   const [termType, setTermType] = useState<PaymentTermOverride>('');
@@ -75,7 +80,7 @@ export function NewPurchaseOrderForm({ suppliers }: { suppliers: PoSupplierLite[
     termType,
     termDays,
   };
-  const { clear: clearDraft } = useFormDraft<FormDraft>(DRAFT_KEY, draft, (v) => {
+  const { idRef, clear: clearDraft, renewId } = useFormDraft<FormDraft>(DRAFT_KEY, draft, (v) => {
     setSupplierName(v.supplierName);
     setOrderDate(v.orderDate);
     setDueDate(v.dueDate);
@@ -140,9 +145,10 @@ export function NewPurchaseOrderForm({ suppliers }: { suppliers: PoSupplierLite[
 
   const totalDecimal = useMemo(() => new Decimal(calc.total), [calc.total]);
 
-  const submit = async (asDraft: boolean) => {
+  const submit = async (asDraft: boolean, another = false) => {
+    setExisting(null);
     if (!supplierName.trim()) {
-      setError('請輸入供應商名稱');
+      setError({ message: '請輸入供應商名稱' });
       return;
     }
     const cleanItems = items
@@ -155,11 +161,17 @@ export function NewPurchaseOrderForm({ suppliers }: { suppliers: PoSupplierLite[
         unitPrice: it.unitPrice || '0',
       }));
     if (cleanItems.length === 0) {
-      setError('至少要填一個品項');
+      setError({ message: '至少要填一個品項' });
       return;
     }
 
-    const cleanPayments = payments
+    // 另外建一張：付款編號也要換，同一個編號只能記一次
+    const rows = another ? payments.map((p) => ({ ...p, clientRequestId: crypto.randomUUID() })) : payments;
+    if (another) {
+      renewId();
+      setPayments(rows);
+    }
+    const cleanPayments = rows
       .filter((p) => parseFloat(p.amount || '0') > 0)
       .map((p) => ({
         amount: p.amount,
@@ -188,6 +200,7 @@ export function NewPurchaseOrderForm({ suppliers }: { suppliers: PoSupplierLite[
           items: cleanItems,
           notes: notes || undefined,
           asDraft,
+          clientRequestId: idRef.current,
           ...(cleanPayments.length > 0 && { initialPayments: cleanPayments }),
           ...(termType !== '' && {
             paymentTermType: termType,
@@ -197,16 +210,19 @@ export function NewPurchaseOrderForm({ suppliers }: { suppliers: PoSupplierLite[
       });
       const json = await res.json();
       if (!res.ok || !json.ok) {
-        setError(json.error?.message ?? '建立失敗');
+        setError({ message: responseError(json, res.status) });
+        if (json.error?.code === 'ALREADY_CREATED') setExisting({ id: json.error.details.id, asDraft });
         setSubmitting(false);
         return;
       }
       clearDraft();
-      toast.success(asDraft ? '草稿已儲存' : `進貨單已建立${cleanPayments.length > 0 ? `（含 ${cleanPayments.length} 筆付款）` : ''}`);
+      // 重送不能說「已建立」：暫存還原出來的舊單再送一次，使用者會以為多了一張
+      if (json.data.idempotent) toast.info(`這張單先前已經建好（${json.data.orderNumber}），沒有再建一張`);
+      else toast.success(asDraft ? '草稿已儲存' : `進貨單已建立${cleanPayments.length > 0 ? `（含 ${cleanPayments.length} 筆付款）` : ''}`);
       router.push(asDraft ? '/purchase-orders?tab=draft' : '/payables');
       router.refresh();
     } catch {
-      setError(t.errors.network);
+      setError({ message: t.errors.network });
       setSubmitting(false);
     }
   };
@@ -287,11 +303,18 @@ export function NewPurchaseOrderForm({ suppliers }: { suppliers: PoSupplierLite[
         total={totalDecimal}
       />
 
-      {error && (
-        <div className="rounded-md border-l-4 border-l-danger bg-danger-soft px-4 py-3 text-sm text-danger">
-          {error}
-        </div>
-      )}
+      <FormError error={error}>
+        {existing && (
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <Link href={`/purchase-orders/${existing.id}`} className="inline-flex min-h-11 items-center underline">
+              查看那張單
+            </Link>
+            <Button type="button" variant="secondary" size="sm" onClick={() => submit(existing.asDraft, true)}>
+              另外建一張
+            </Button>
+          </div>
+        )}
+      </FormError>
     </div>
   );
 }

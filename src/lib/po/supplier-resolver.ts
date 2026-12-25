@@ -23,14 +23,21 @@ export async function resolveOrCreateSupplier(
     const name = input.supplierName.trim();
     const existing = await db.supplier.findFirst({ where: { name } });
     if (existing) return existing;
-    return db.supplier.create({
-      data: {
-        userId,
-        name,
-        paymentTermType: 'CASH',
-        paymentTermDays: 0,
-      },
-    });
+    try {
+      return await db.supplier.create({
+        data: {
+          userId,
+          name,
+          paymentTermType: 'CASH',
+          paymentTermDays: 0,
+        },
+      });
+    } catch (e) {
+      // 兩個請求同時用同一個新名稱：另一個剛建好，用它的
+      const made = await db.supplier.findFirst({ where: { name } });
+      if (made) return made;
+      throw e;
+    }
   }
   return null;
 }

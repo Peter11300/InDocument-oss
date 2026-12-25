@@ -231,6 +231,10 @@ model PurchaseOrder {
 
   notes String?
 
+  // 防重送：新增表單的編號，與那次送出內容的 SHA-256。回應斷線再按一次時靠它認出是同一張；其他來源建的單是 null
+  clientRequestId   String?
+  clientRequestHash String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -245,6 +249,7 @@ model PurchaseOrder {
   //   - (userId, dueDate) 只含未付清的單：應付帳款與儀表板（20261220010000）
   // 同 user 進貨單號不可重複（PG 預設允許多個 NULL）；資料庫裡用 text_pattern_ops 讓前綴搜尋走索引
   @@unique([userId, orderNumber])
+  @@unique([userId, clientRequestId])
   @@index([userId, dueDate, status])
   @@index([userId, supplierId])
   @@index([userId, orderDate])

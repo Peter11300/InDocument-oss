@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { Prisma } from '@prisma/client';
 import { withAuth } from '@/lib/api/with-auth';
 import { ok, err } from '@/lib/api/response';
 import {
@@ -50,6 +52,8 @@ export const GET = withAuth(async (req, { db }) => {
   });
 });
 
+const createdInclude = { items: true, supplier: { select: { name: true } } } satisfies Prisma.PurchaseOrderInclude;
+
 export const POST = withAuth(async (req, { db, user }) => {
   const rl = checkRateLimit(`po-create:${user.id}`, { limit: 60, windowMs: 60_000 });
   if (!rl.allowed) {
@@ -95,8 +99,14 @@ export const POST = withAuth(async (req, { db, user }) => {
         paymentTermDays: effectiveTermDays,
       }) ?? orderDate;
 
-  // 4. transaction：建 PO + 初始付款 + 更新 paidAmount
-  const created = await unsafePrisma.$transaction(async (tx) => {
+  // 供應商比編號：第一次送名稱、順便建了新供應商，重新整理後同一張單會改送編號
+  const { clientRequestId, supplierId: _id, supplierName: _name, ...content } = input;
+  const clientRequestHash = clientRequestId
+    ? createHash('sha256').update(JSON.stringify([supplier.id, content])).digest('hex')
+    : null;
+
+  // 5. transaction：建 PO + 初始付款 + 更新 paidAmount
+  const create = () => unsafePrisma.$transaction(async (tx) => {
     const orderNumber = await nextOrderNumber(tx, user.id, input.orderDate);
     const po = await tx.purchaseOrder.create({
       data: {
@@ -116,6 +126,8 @@ export const POST = withAuth(async (req, { db, user }) => {
         paymentTermType: effectiveTermType,
         paymentTermDays: effectiveTermDays,
         notes: input.notes,
+        clientRequestId,
+        clientRequestHash,
         items: {
           create: input.items.map((it, i) => ({
             itemCode: it.itemCode || null,
@@ -128,7 +140,7 @@ export const POST = withAuth(async (req, { db, user }) => {
           })),
         },
       },
-      include: { items: true, supplier: { select: { name: true } } },
+      include: createdInclude,
     });
 
     for (const p of accepted) {
@@ -171,15 +183,24 @@ export const POST = withAuth(async (req, { db, user }) => {
     return po;
   });
 
-  const serialized = serializePoAmounts(created);
-  return ok(
-    {
-      ...serialized,
-      supplier: created.supplier,
-      paidAmount: paidSum.toFixed(2),
-    },
-    { status: 201 },
-  );
+  try {
+    return ok({ ...serializePoAmounts(await create()), paidAmount: paidSum.toFixed(2) }, { status: 201 });
+  } catch (e) {
+    // 撞到任何唯一限制都先看是不是同一份表單重送：有填發票號碼時先撞到的是它，不能只認自己那條
+    if (!clientRequestId || !(e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002')) throw e;
+    const existing = await db.purchaseOrder.findFirst({ where: { clientRequestId }, include: createdInclude });
+    if (!existing) throw e;
+    // 內容或狀態不同、已經作廢，都不能回成功：使用者會以為這次送出的存進去了
+    if (existing.voidedAt || existing.clientRequestHash !== clientRequestHash) {
+      const message = existing.voidedAt
+        ? `這份表單建的進貨單（${existing.orderNumber}）已經作廢，這次送出的沒有存進去`
+        : existing.status === 'DRAFT'
+          ? `這份表單已經存成草稿（${existing.orderNumber}），這次送出的沒有存進去。要修改或確認，請開那張單`
+          : `這份表單已經建好進貨單（${existing.orderNumber}），這次送出的沒有存進去`;
+      return err('ALREADY_CREATED', message, 409, { id: existing.id });
+    }
+    return ok({ ...serializePoAmounts(existing), idempotent: true });
+  }
 });
 
 function extractRequestMetadata(req: Request) {

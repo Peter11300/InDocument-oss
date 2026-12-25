@@ -214,3 +214,118 @@ describe('GET /api/purchase-orders', () => {
     expect(res.body.data.items).toHaveLength(2);
   });
 });
+
+describe('POST /api/purchase-orders 重送（clientRequestId）', () => {
+  const KEY = 'form-0123456789';
+  const order = (extra: object = {}) => ({
+    orderDate: '2026-12-01',
+    taxRate: '0',
+    items: [{ itemName: '高麗菜', unit: '箱', quantity: '2', unitPrice: '500' }],
+    clientRequestId: KEY,
+    ...extra,
+  });
+  const create = (body: object) => call(POST, { method: 'POST', body });
+  const orders = (userId: string) => prisma.purchaseOrder.findMany({ where: { userId }, include: { items: true, payments: true } });
+
+  it('同一份表單再送一次：回原本那張，不多建、不多記一筆操作紀錄', async () => {
+    const user = await createUser();
+    const supplier = await createSupplier(user.id);
+    // 發票號碼與付款各自有唯一限制，重送時不能被它們擋成「重複」
+    const body = order({
+      supplierId: supplier.id,
+      invoiceNumber: 'AB12345678',
+      initialPayments: [{ amount: '300', paidAt: '2026-12-01', clientRequestId: 'pay-0123456789' }],
+    });
+    const first = await create(body);
+    const again = await create(body);
+    expect(first.status).toBe(201);
+    expect(again.status).toBe(200);
+    expect(again.body.data).toEqual({ ...first.body.data, updatedAt: expect.any(String), idempotent: true });
+    expect(await orders(user.id)).toMatchObject([{ id: first.body.data.id, items: [{}], payments: [{}] }]);
+    expect(await prisma.auditLog.count({ where: { userId: user.id, action: 'PURCHASE_ORDER_CREATED' } })).toBe(1);
+  });
+
+  it.each(['既有供應商', '新供應商'])('五個請求同時到（%s）：只建一張，五個都拿到同一張', async (kind) => {
+    const user = await createUser();
+    const supplier = kind === '新供應商' ? { supplierName: '新廠商' } : { supplierId: (await createSupplier(user.id)).id };
+    const rs = await Promise.all(Array.from({ length: 5 }, () => create(order(supplier))));
+    expect(rs.map((r) => r.status).sort()).toEqual([200, 200, 200, 200, 201]);
+    expect(new Set(rs.map((r) => r.body.data.id)).size).toBe(1);
+    expect(await orders(user.id)).toHaveLength(1);
+  });
+
+  it('第一次順便建了新供應商，重新整理後改送供應商編號：還是同一張', async () => {
+    const user = await createUser();
+    const first = await create(order({ supplierName: '新廠商' }));
+    const again = await create(order({ supplierId: first.body.data.supplierId }));
+    expect(again.body.data?.id).toBe(first.body.data.id);
+    expect(await orders(user.id)).toHaveLength(1);
+  });
+
+  // 不能默默回成功：使用者會以為改的內容存進去了
+  it.each([
+    ['單價', { items: [{ itemName: '高麗菜', unit: '箱', quantity: '2', unitPrice: '600' }] }],
+    ['備註', { notes: '後來補的' }],
+    ['改存草稿', { asDraft: true }],
+  ])('內容改過再送（%s）：409 說明已經建了哪一張，不改也不多建', async (_name, changed) => {
+    const user = await createUser();
+    const supplier = await createSupplier(user.id);
+    const first = await create(order({ supplierId: supplier.id }));
+    const again = await create(order({ supplierId: supplier.id, ...changed }));
+    expect(again.status).toBe(409);
+    expect(again.body.error).toMatchObject({ code: 'ALREADY_CREATED', details: { id: first.body.data.id } });
+    expect(again.body.error.message).toContain(first.body.data.orderNumber);
+    expect(await orders(user.id)).toMatchObject([{ notes: null, status: 'CONFIRMED' }]);
+    expect((await orders(user.id))[0].total.toFixed(2)).toBe('1000.00');
+  });
+
+  it('先存草稿、再按確認建立：409 說明是草稿，不能回成功', async () => {
+    const user = await createUser();
+    const supplier = await createSupplier(user.id);
+    const first = await create(order({ supplierId: supplier.id, asDraft: true }));
+    const again = await create(order({ supplierId: supplier.id }));
+    expect(again.status).toBe(409);
+    expect(again.body.error).toMatchObject({ code: 'ALREADY_CREATED', details: { id: first.body.data.id }, message: expect.stringContaining('存成草稿') });
+    expect(await orders(user.id)).toMatchObject([{ status: 'DRAFT' }]);
+  });
+
+  it('那張已經作廢：409，不能回成功', async () => {
+    const user = await createUser();
+    const supplier = await createSupplier(user.id);
+    const first = await create(order({ supplierId: supplier.id }));
+    await prisma.purchaseOrder.update({ where: { id: first.body.data.id }, data: { voidedAt: new Date(), status: 'CANCELLED' } });
+    const again = await create(order({ supplierId: supplier.id }));
+    expect(again.status).toBe(409);
+    expect(again.body.error).toMatchObject({ code: 'ALREADY_CREATED', message: expect.stringContaining('作廢') });
+  });
+
+  it('別人用到同一個編號不受影響，也看不到對方的單', async () => {
+    const a = await createUser();
+    const first = await create(order({ supplierName: '甲' }));
+    const b = await createUser();
+    const other = await create(order({ supplierName: '甲' }));
+    expect(other.status).toBe(201);
+    expect(other.body.data.id).not.toBe(first.body.data.id);
+    // 重送才會去查原本那張，要拿到自己的
+    const again = await create(order({ supplierName: '甲' }));
+    expect([again.status, again.body.data?.id]).toEqual([200, other.body.data.id]);
+    expect([await orders(a.id), await orders(b.id)].map((o) => o.length)).toEqual([1, 1]);
+  });
+
+  it('發票號碼跟別張重複：仍然說是發票重複', async () => {
+    const user = await createUser();
+    const supplier = await createSupplier(user.id);
+    await create(order({ supplierId: supplier.id, invoiceNumber: 'AB12345678', clientRequestId: 'form-other-001' }));
+    const r = await create(order({ supplierId: supplier.id, invoiceNumber: 'AB12345678' }));
+    expect(r.status).toBe(409);
+    expect(r.body.error.code).toBe('DUPLICATE_INVOICE');
+  });
+
+  it('沒帶編號（更新前就開著的頁面）：照舊建單', async () => {
+    const user = await createUser();
+    const supplier = await createSupplier(user.id);
+    const body = order({ supplierId: supplier.id, clientRequestId: undefined });
+    expect([(await create(body)).status, (await create(body)).status]).toEqual([201, 201]);
+    expect(await orders(user.id)).toHaveLength(2);
+  });
+});
