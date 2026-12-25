@@ -185,6 +185,7 @@ User (Auth.js 標準 + 業務欄位)
  │         │    ├── sourceType: MANUAL | EINVOICE | OCR | DRIVE_AUTO              ⭐ v1.1
  │         │    ├── discardedAt (DRIVE_AUTO 草稿 review 後可 soft delete)         ⭐ v1.1
  │         │    ├── driveFileId / ocrConfidence / ocrRawText                       ⭐ v1.1
+ │         │    ├── clientRequestId / clientRequestHash (新增表單防重送；其他來源是 null)
  │         │    ├── CHECK (paidAmount >= 0)
  │         │    └── CHECK (paidAmount <= total)
  │         ├── PurchaseItem (明細，含品號)
@@ -211,6 +212,7 @@ User (Auth.js 標準 + 業務欄位)
 | `20260506000000_audit_actions_supplier_login` | ⭐ AuditAction 加 5 個值（PO_CREATED + Supplier CRUD + USER_LOGIN） |
 | `20260506050000_add_drive_sync` | ⭐ User 6 欄 + PO 4 欄 + DriveFile 表 + DRIVE_AUTO enum |
 | `20260510120000_add_einvoice_fields_and_known_merchants` | ⭐ PO 5 欄（invoiceNumber unique / invoiceDate / invoiceRandomCode / extractionMethod / confidenceLevel）+ Supplier.taxId unique + KnownMerchant 表 |
+| `20261225000000_purchase_order_client_request` | PO.clientRequestId / clientRequestHash + 同帳號內 unique（新增表單防重送） |
 
 ## 多租戶隔離（關鍵設計）
 
@@ -322,8 +324,8 @@ User (Auth.js 標準 + 業務欄位)
 
 1. **Cloudflare** — DDoS、WAF、TLS 邊緣終止
 2. **Caddy** — HSTS / X-Content-Type-Options / X-Frame-Options / Referrer-Policy / Permissions-Policy headers
-3. **middleware** — `/api/*` 未登入直接 401 JSON（不 redirect）
-4. **withAuth** — route handler 統一 auth + ApiError 攔截 + 多租戶 scope 注入
+3. **middleware** — 頁面沒登入轉到 `/login`；`/api/*` 一律放行，由 `withAuth` 檢查
+4. **withAuth** — route handler 統一 auth（未登入回 401 JSON，不 redirect）+ ApiError 攔截 + 多租戶 scope 注入
 5. **scoped-prisma** — Prisma 層強制 `userId` 注入；PurchaseItem 透過 `purchaseOrder` relation 隔離
 6. **transaction + SELECT FOR UPDATE** — 並發付款序列化避免 over-pay
 7. **Decimal** — 金額計算無浮點誤差（含初始付款累加）
@@ -333,7 +335,7 @@ User (Auth.js 標準 + 業務欄位)
 11. **env.ts** — 啟動時 Zod 驗證 12 個必填 env，production 缺項拋錯
 12. **serverError 不外洩** — production 固定回「伺服器錯誤」，不洩漏 Prisma SQL/欄位細節
 13. **附件下載**：縮圖 stream / 原圖 presigned URL 300 秒
-14. **Idempotency**：Payment.clientRequestId 跨租戶 unique，雙擊防呆 + 重複扣款防護
+14. **Idempotency**：Payment 與 PurchaseOrder 的 clientRequestId 在同一帳號內 unique，擋連按與斷線重送造成的重複記帳、重複建單
 15. **ESLint** — 禁用 `prisma.$queryRawUnsafe`、禁止 API route 之外 import 原始 prisma
 16. **OAuth 最低權限** — Drive 用 `drive.file`（建/刪暫時 Doc）+ `drive.readonly`（cron 列/讀 user 上傳到收據資料夾的檔案）；後者為 Restricted scope，公開上線需 Google CASA Tier 2 審查
 17. **OCR PII 遮罩** — Gemini prompt 指示 + server-side regex 兜底 + 入庫前再驗

@@ -35,7 +35,7 @@
 | 送出無回饋 / 看板載入空白 | D4 | ToastProvider + payables/loading.tsx skeleton |
 | 金額無千分位 / 品號 placeholder 誤導 | D5 | `formatTWD` 千分位 + placeholder 改成「品號（選填）」 |
 | `paidAmount` 沒 DB 層 invariant | E1 | PostgreSQL CHECK constraint |
-| middleware `/api/*` 全放行 | E2 | wrapper 攔 401 JSON（不 redirect 破壞 fetch） |
+| middleware `/api/*` 全放行 | E2 | 由各路由的 `withAuth` 回 401 JSON（不 redirect 破壞 fetch）；守門測試 `api-auth-guard.test.ts` 逐支檢查 |
 | PurchaseItem 手動帶 `purchaseOrder.userId` | E3 | scoped-prisma 加 `RELATION_SCOPED_MODELS` 自動注入 |
 | scoped-prisma 注入邏輯無測試 | E4 | 12 個單元測試（含「攻擊者偽造 userId」） |
 

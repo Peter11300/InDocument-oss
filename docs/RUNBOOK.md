@@ -195,7 +195,7 @@ docker compose up -d --build
 | 4 | `prisma:warn Prisma failed to detect libssl` | alpine 預設沒 OpenSSL | 三個 stage 都 `apk add --no-cache openssl` |
 | 5 | Build 失敗 `/app/public not found` | 沒 `public/` 資料夾 | 建 `public/.gitkeep` |
 | 6 | Caddy 失敗 `module not registered: http.encoders.br` | `caddy:2-alpine` 不含 brotli | `encode br zstd gzip` → `encode zstd gzip` |
-| 7 | `/api/*` 未登入回 307 不是 401 | NextAuth `authorized` callback 觸發 redirect | `authorized` 對 `/api/*` 回 `true`，401 由 middleware wrapper 處理 |
+| 7 | `/api/*` 未登入回 307 不是 401 | NextAuth `authorized` callback 觸發 redirect | `authorized` 對 `/api/*` 回 `true`，401 由各路由的 `withAuth` 回 |
 | 8 | Cloudflare 521 | DNS 有兩筆 A record（一筆舊 IP） | API 刪除舊的 record |
 | 9 | Cloudflare 525 | Cloudflare Full SSL，origin 沒開 :443 | Caddyfile 加 `:443 { tls internal }` + global `local_certs` |
 | 10 | Caddyfile 解析失敗 `Unexpected next token after '{' on same line` | `request_body { max_size 20MB }` 寫一行 | 拆多行 |
