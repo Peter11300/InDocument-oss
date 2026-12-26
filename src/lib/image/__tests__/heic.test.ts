@@ -28,12 +28,22 @@ describe('heicToJpeg', () => {
     });
   });
 
-  it('其他格式原封不動；掛著通用標記的 AVIF 也是（sharp 本來就解得開）', async () => {
+  it('其他格式原封不動', async () => {
     const input = await jpeg();
     expect(await heicToJpeg(input)).toBe(input);
+  });
+
+  it('只解 JPEG、PNG、WebP：其他格式的解碼程式有漏洞，換了標記混進來也不能碰', async () => {
+    const input = await jpeg();
+    for (const ok of [input, await sharp(input).png().toBuffer(), await sharp(input).webp().toBuffer()]) {
+      expect((await preprocessImage(ok)).width).toBe(10);
+    }
     const avif = await sharp(input).avif().toBuffer();
-    avif.write('mif1', 8, 'latin1');
-    expect(await heicToJpeg(avif)).toBe(avif);
+    avif.write('mif1', 8, 'latin1'); // 檔案檢查會當成 HEIF 放行
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>');
+    for (const bad of [await heicToJpeg(avif), svg, await sharp(input).gif().toBuffer(), await sharp(input).tiff().toBuffer()]) {
+      await expect(preprocessImage(bad)).rejects.toThrow('unsupported image format');
+    }
   });
 
   it('壞照片連續進來：每張都要報錯，不能卡住後面的照片', async () => {

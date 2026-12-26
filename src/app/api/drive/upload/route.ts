@@ -111,4 +111,4 @@ export const POST = withAuth(async (req, { user }) => {
       502,
     );
   }
-});
+}, { upload: true });

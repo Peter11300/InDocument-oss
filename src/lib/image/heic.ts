@@ -35,7 +35,7 @@ export async function heicToJpeg(input: Buffer, timeoutMs = DECODE_TIMEOUT_MS): 
   });
 }
 
-/** AVIF 的主標記可以是通用的 mif1，要看後面的相容標記；sharp 解得開，不必轉 */
+/** AVIF 的主標記可以是通用的 mif1，要看後面的相容標記。不收 AVIF：留給 sharp 擋掉（sharp-limit.ts） */
 function isAvif(input: Buffer): boolean {
   return input.toString('latin1', 8, Math.min(input.readUInt32BE(0), 256)).includes('avif');
 }

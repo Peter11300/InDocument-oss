@@ -61,4 +61,4 @@ export const POST = withAuth(async (req, { user }) => {
     },
     { status: 201 },
   );
-});
+}, { upload: true });

@@ -7,6 +7,8 @@
 
 未登入訪問 `/api/*` → 401 `UNAUTHORIZED` JSON（不 redirect 到 /login，避免破壞 fetch）。這道檢查在各路由的 `withAuth`，middleware 對 `/api/*` 一律放行；因此**新路由沒包 `withAuth` 就等於公開**。刻意不走登入的路由只有：`/api/auth/*`、`/api/health`、`/api/cron/*`（`X-Cron-Secret`）。
 
+JSON 內容超過 2MB → 413 `BODY_TOO_LARGE`；上傳照片的兩支（`/api/receipts/upload`、`/api/drive/upload`）另有自己的上限。
+
 > v1（2026-05-05）新增 `ApiError` 類別：在 transaction 內可丟出，由 `withAuth` 攔截並轉成標準 `{ok:false}` 回應。攻擊者偽造 `userId` 在 query 中會被 scoped-prisma 自動覆寫。
 > v1.1（2026-05-06）新增 Drive 自動 OCR 同步、Drafts review、Cron endpoint。
 > 未發佈（2026-12-20）：草稿確認、捨棄改為條件式更新，錯誤碼有變動（見「Drafts」）。

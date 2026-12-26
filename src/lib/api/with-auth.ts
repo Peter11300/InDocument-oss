@@ -19,13 +19,20 @@ export type AuthHandler<TParams = unknown> = (
   ctx: AuthContext & { params: TParams },
 ) => Promise<NextResponse> | NextResponse;
 
-export function withAuth<TParams = unknown>(handler: AuthHandler<TParams>) {
+/** JSON 解開再驗證會膨脹數百倍，上限放太寬，一個請求就能吃光記憶體 */
+const MAX_JSON_BYTES = 2 * 1024 * 1024;
+
+export function withAuth<TParams = unknown>(handler: AuthHandler<TParams>, { upload = false } = {}) {
   return async (
     req: NextRequest,
     routeCtx: { params: Promise<TParams> },
   ): Promise<NextResponse> => {
     try {
       const user = await requireUser();
+      // 直接量內容，不看 content-length：分段傳送時沒有那個標頭
+      if (!upload && req.body && (await req.clone().arrayBuffer()).byteLength > MAX_JSON_BYTES) {
+        return err('BODY_TOO_LARGE', '送出的內容太大，請分成幾次送出', 413);
+      }
       const db = createScopedPrisma(user.id);
       const params = await routeCtx.params;
       return await handler(req, { user, db, params });

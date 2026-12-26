@@ -63,6 +63,21 @@ describe('withAuth', () => {
     expect(body.error.code).toBe('UNAUTHORIZED');
   });
 
+  it('JSON 超過 2MB 就擋下，不交給 handler（解開後會膨脹數百倍）；上傳照片的路由不受限', async () => {
+    mockedRequireUser.mockResolvedValue({ id: 'u', name: 'a', email: 'e' } as any);
+    const post = (size: number) =>
+      new NextRequest('http://localhost/api/test', { method: 'POST', body: 'x'.repeat(size) });
+    const handler = vi.fn(async (req: NextRequest) => NextResponse.json({ size: (await req.text()).length }));
+    const ctx = { params: Promise.resolve({}) };
+    const MAX = 2 * 1024 * 1024;
+
+    expect(await (await withAuth(handler)(post(MAX), ctx)).json()).toEqual({ size: MAX });
+    const tooLarge = await withAuth(handler)(post(MAX + 1), ctx);
+    expect([tooLarge.status, (await tooLarge.json()).error.code]).toEqual([413, 'BODY_TOO_LARGE']);
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(await (await withAuth(handler, { upload: true })(post(MAX + 1), ctx)).json()).toEqual({ size: MAX + 1 });
+  });
+
   it('handler 丟 ZodError → 400 VALIDATION_ERROR', async () => {
     mockedRequireUser.mockResolvedValue({ id: 'u', name: 'a', email: 'e' } as any);
     const wrapped = withAuth(async () => {
