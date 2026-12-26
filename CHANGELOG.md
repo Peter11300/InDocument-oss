@@ -2,7 +2,7 @@
 
 所有顯著變更均記錄於此檔。版本格式遵循 [Semantic Versioning](https://semver.org/)。
 
-## [Unreleased]
+## [v1.1.0] — 2026-12-26
 
 ### Changed — 變更
 - **辨識模型改用 `gemini-3.5-flash-lite`**：Google 已於 2026-12-01 停用 `gemini-2.5-flash`。`.env` 還寫著 `gemini-2.5-flash`、`gemini-2.0-flash` 或 `gemini-1.5-flash` 的不用改，會自動換成新模型；`gemini-flash-latest` 照舊可用。
